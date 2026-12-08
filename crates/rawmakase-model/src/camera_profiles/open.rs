@@ -123,10 +123,19 @@ pub fn color(m: &Metadata) -> Option<CameraProfile> {
     let base = standard(m)?;
     let mut p = base.clone();
     p.name = COLOR.into();
-    p.enhanced = Some(Enhanced {
+    p.enhanced = Some(color_look(base.name));
+    p.validate().ok()?;
+    Some(p)
+}
+
+/// RAWmakase Color's look over the profile named `base_name`, with Color's UUID. The
+/// community profiles' Color ([`super::community`]) takes the same look over their own
+/// Standard, under a UUID of its own.
+pub(super) fn color_look(base_name: String) -> Enhanced {
+    Enhanced {
         camera_look: None,
         uuid: COLOR_UUID.into(),
-        base_name: base.name,
+        base_name,
         highlights: 0.,
         shadows: 0.,
         clarity: 0.,
@@ -142,9 +151,7 @@ pub fn color(m: &Metadata) -> Option<CameraProfile> {
             points: COLOR_CURVE.to_vec(),
             ..Default::default()
         })),
-    });
-    p.validate().ok()?;
-    Some(p)
+    }
 }
 
 /// The RAWmakase Standard that `color`, a RAWmakase Color, is built on: the same
