@@ -29,9 +29,9 @@
 //!
 //! What applies is `Entry::read_installed`: the installed file read once, bounded,
 //! and verified as the download was, so a file substituted after installation is
-//! never applied or credited. The profile applied is the file's Color
-//! (`camera_profiles::community::preferred`), as new photos take RAWmakase Color, or
-//! the file itself when it has a tone curve of its own. An installed profile's Apply is clicked during
+//! never applied or credited. The profile applied is the file's Standard
+//! (`camera_profiles::community::preferred`), or the file itself when it has a tone
+//! curve of its own. An installed profile's Apply is clicked during
 //! Develop's edit frame and changes the profile in place, as the menu does, so the
 //! frame records its one step. Measuring keeps each installed profile's verified
 //! content, which says whether the photo uses it: sources may share a profile name
@@ -87,7 +87,7 @@ pub struct Listed {
     /// tells whether the photo uses this one, not its name, which another source's
     /// profile for the camera may share.
     pub installed: Option<Arc<CameraProfile>>,
-    /// The Standard and Color built over the installed file
+    /// The Standard and Filmic built over the installed file
     /// (`camera_profiles::community`), which the photo may use instead.
     pub variations: Vec<CameraProfile>,
 }

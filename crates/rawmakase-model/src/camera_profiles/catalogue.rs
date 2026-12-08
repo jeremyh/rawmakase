@@ -238,7 +238,7 @@ impl Catalogue {
                 ensure!(
                     !super::community::variation_names(&e.profile.name).any(|n| n == p.name)
                         && !super::community::variation_names(&p.name).any(|n| n == e.profile.name),
-                    "{} and {}: one is named as the other's Standard or Color",
+                    "{} and {}: one is named as the other's Standard or Filmic",
                     e.profile.id,
                     p.id
                 );

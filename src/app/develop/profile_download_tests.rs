@@ -338,10 +338,10 @@ fn a_profile_file_replaced_after_installation_is_not_applied() {
 /// Apply in the offer, clicked in Develop's own edit frame: one History step, as
 /// choosing the profile in the menu is, that Undo and Redo take back and remake.
 /// A profile with a straight-line curve, as RawTherapee's and ART's are, applies
-/// as its Color, from a download and from the offer's Apply alike, and the photo
+/// as its Standard, from a download and from the offer's Apply alike, and the photo
 /// then uses it: the offer stays quiet.
 #[test]
-fn a_flat_community_profile_applies_as_its_color() {
+fn a_flat_community_profile_applies_as_its_standard() {
     use crate::app::testing::{click, community_editor, controls_frame, labelled};
     let bytes = dcp_toned("Flat X-T20", 1, true);
     let flat = synthetic("rawtherapee", "Flat X-T20", &bytes);
@@ -353,10 +353,10 @@ fn a_flat_community_profile_applies_as_its_color() {
     let path = write(dir.path(), "Flat X-T20.dcp", &bytes);
     e.profile_downloaded(job, Ok(path.clone()));
     let used = e.core.document.edit.recipe().profile.clone().unwrap();
-    assert_eq!(used.name, "Flat X-T20 Color");
-    assert_eq!(used.enhanced.as_ref().unwrap().base_name, "Flat X-T20");
+    assert_eq!(used.name, "Flat X-T20 Standard");
+    assert!(used.enhanced.is_none());
     e.assume_catalogue_profiles(vec![(flat, Status::Installed(path.clone()))]);
-    assert!(e.profile_offer().is_none(), "the Color counts as in use");
+    assert!(e.profile_offer().is_none(), "Standard counts as in use");
     // Applied from the offer, installed already.
     let ctx = egui::Context::default();
     let mut e = community_editor(&ctx, "X-T20", false);
