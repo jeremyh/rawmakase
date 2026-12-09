@@ -1060,7 +1060,7 @@ fn flat_dcp(camera: &str, name: &str, gain: i32) -> Vec<u8> {
 }
 
 /// The scene from "Test Camera", with two community profiles for it installed,
-/// RawTherapee's and ART's, and the photo on RawTherapee's Filmic.
+/// RawTherapee's and ART's, and the photo on RawTherapee's Color.
 fn with_community_scene(e: &mut Editor) {
     let files = [
         (
@@ -1075,7 +1075,7 @@ fn with_community_scene(e: &mut Editor) {
             flat_dcp("Test Camera", "Test Camera", 2),
         ),
     ];
-    with_community_files(e, ("Test", "Camera"), &files, "TEST CAMERA Filmic");
+    with_community_files(e, ("Test", "Camera"), &files, "TEST CAMERA Color");
 }
 
 /// The scene as a photo from the camera `make` `model`, with `files` installed as
@@ -1167,30 +1167,30 @@ fn shots_of_community_profiles() {
     );
 }
 
-/// A community Filmic starred as a favourite has one tile key, in Favorites and
+/// A community Color starred as a favourite has one tile key, in Favorites and
 /// in its own section alike: chosen, its tile shows chosen in both places.
 #[test]
 fn a_favourite_community_look_is_one_tile_in_both_its_places() {
     let (_, mut e) = editor();
     with_community_scene(&mut e);
-    let filmic = look_named(&e, "TEST CAMERA Filmic");
+    let color = look_named(&e, "TEST CAMERA Color");
     e.core
         .profile_menu
         .favorites
-        .insert(super::favorite_key(&filmic));
+        .insert(super::favorite_key(&color));
     let cache = super::SectionCache::build(
         &e.core.document.profiles,
         &e.core.document.profile_groups,
         &e.core.profile_menu,
         true,
-        Some(&filmic),
+        Some(&color),
         "",
     );
     let keys: Vec<_> = cache
         .sections
         .iter()
         .flat_map(|s| &s.tiles)
-        .filter(|t| t.profile.as_ref().is_some_and(|p| Arc::ptr_eq(p, &filmic)))
+        .filter(|t| t.profile.as_ref().is_some_and(|p| Arc::ptr_eq(p, &color)))
         .map(|t| t.key.clone())
         .collect();
     assert_eq!(keys.len(), 2, "in Favorites and its section");
@@ -1198,7 +1198,7 @@ fn a_favourite_community_look_is_one_tile_in_both_its_places() {
 }
 
 /// Searching the Looks tab for a community profile's source finds all three of
-/// its versions, though their tiles are titled Flat, Standard and Filmic.
+/// its versions, though their tiles are titled Flat, Standard and Color.
 #[test]
 fn searching_for_a_community_source_finds_its_versions() {
     let (_, mut e) = editor();

@@ -77,7 +77,7 @@ profile names, so an edit's XMP, which names its profile, tells them apart; a
 second source's profile with the same name and camera as a listed one is
 excluded.
 
-#### Flat, Standard and Filmic
+#### Flat, Standard and Color
 
 RawTherapee's and ART's profiles measure a camera's colour and leave contrast to a
 later step of those programs: their tone curve is a straight line, so on their own
@@ -92,23 +92,22 @@ RAWmakase's other groups rather than under one group for all community profiles:
   replaces the file's in the profile itself, where the file's own curve applies,
   rather than as a look's curve, which applies later, channel by channel; and it
   is not a look, whose table would clip colours above white before Vibrance.
-- **Filmic**: a restrained film-inspired look over that Standard, with a gentle
-  highlight shoulder, stronger highlight saturation roll-off, deeper subtractive
-  hues (calmer foliage, richer blues and reds, clean skin and neutrals) and
-  Profile Amount (0–200%).
+- **Color**: a balanced all-rounder look over that Standard, with a gentle
+  highlight shoulder, smooth highlight saturation roll-off, calmer foliage,
+  richer blues and reds, clean luminous skin and Profile Amount (0–200%).
 
 Elsewhere (the closed menu, Favorites, Raw Defaults) they read in full, "NIKON Z F
 Standard (RawTherapee)", and the Looks tab shows each submenu as a section of its own.
 On ten Nikon Z f photos, Standard's colour was within 1% of Adobe Standard's overall
 (median chroma ratio), though Adobe Standard keeps greens and purples 9–15% calmer and
-blues 2% stronger; Filmic's look quietens foliage and deepens reds and blues too. A
+blues 2% stronger; Color's look quietens foliage and deepens reds and blues too. A
 file with a tone curve of its own is listed at the top level as it is, alone, as
 "NIKON Z F (RawTherapee)".
 
-Standard and Filmic are named after the file, "NIKON Z F Standard" and "NIKON Z F
-Filmic". XMP sidecars, presets and a camera's raw default (Preferences › Raw Defaults,
+Standard and Color are named after the file, "NIKON Z F Standard" and "NIKON Z F
+Color". XMP sidecars, presets and a camera's raw default (Preferences › Raw Defaults,
 *Override global setting for specific camera*) name Standard as they name RAWmakase
-Standard, and Filmic as a look over the file with a UUID made from the catalogue's
+Standard, and Color as a look over the file with a UUID made from the catalogue's
 pinned SHA-256 of the file: the same file always gives the same UUID, and no other
 file can. Both are built only from a file that holds the pinned bytes, so a name
 always means the same rendering; a file that differs from them, even under the same
@@ -116,9 +115,9 @@ name, gets neither. The names are reserved: a LUT import or a rename in Manage P
 can't take one, a DCP named as one is refused at import and, if it is in the library
 already, left out of the menu with the reason in its errors (a file under Standard's
 name would otherwise change what presets and raw defaults that name it render), and
-the catalogue refuses a profile named as another's Standard or Filmic. Lightroom has
-no Filmic look, so an edit made with it opens there on the file itself, flat, as one
-made with RAWmakase Color does on Lightroom's fallback.
+the catalogue refuses a profile named as another's Standard or Color. Lightroom has
+no community Color look, so an edit made with it opens there on the file itself, flat,
+as one made with RAWmakase Color does on Lightroom's fallback.
 
 ### Import files
 

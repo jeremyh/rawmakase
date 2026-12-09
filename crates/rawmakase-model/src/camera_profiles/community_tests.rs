@@ -1,8 +1,8 @@
-//! The community profiles' Flat, Standard and Filmic in the library listing, over a
+//! The community profiles' Flat, Standard and Color in the library listing, over a
 //! synthetic catalogue of original profiles.
 use super::*;
 use crate::camera_profiles::catalogue::{Found, generate, parse_sources};
-use crate::camera_profiles::community::{self, FILMIC, FLAT, STANDARD};
+use crate::camera_profiles::community::{self, COLOR, FLAT, STANDARD};
 
 const SOURCES: &str = include_str!("../../../../data/camera-profiles/sources.toml");
 const CAMERA: &str = "NIKON Z F";
@@ -82,11 +82,11 @@ fn find<'a>(listed: &'a Listed, name: &str) -> &'a Arc<CameraProfile> {
 }
 
 /// The file the catalogue pins, with a flat curve, lists as Flat beside Standard
-/// with the DNG default curve and Filmic with the film-inspired look, all three in
+/// with the DNG default curve and Color with the community Color look, all three in
 /// a submenu named after the profile and its source; the library's cached scan and
 /// an in-memory snapshot list the same.
 #[test]
-fn a_community_profile_lists_as_flat_standard_and_filmic() -> Result<()> {
+fn a_community_profile_lists_as_flat_standard_and_color() -> Result<()> {
     let bytes = dcp(CAMERA, FORWARD, Some(LINEAR));
     let catalogue = catalogue_of(&[("NIKON Z F.dcp", &bytes)]);
     let dir = tempfile::tempdir()?;
@@ -97,8 +97,8 @@ fn a_community_profile_lists_as_flat_standard_and_filmic() -> Result<()> {
     for listed in [&scanned, &snapshot] {
         let file = find(listed, CAMERA);
         let standard = find(listed, "NIKON Z F Standard");
-        let filmic = find(listed, "NIKON Z F Filmic");
-        for (p, title) in [(file, FLAT), (standard, STANDARD), (filmic, FILMIC)] {
+        let color = find(listed, "NIKON Z F Color");
+        for (p, title) in [(file, FLAT), (standard, STANDARD), (color, COLOR)] {
             assert_eq!(
                 listed.groups.entry(p),
                 MenuEntry {
@@ -117,27 +117,27 @@ fn a_community_profile_lists_as_flat_standard_and_filmic() -> Result<()> {
         expected.name = "NIKON Z F Standard".into();
         expected.tone = crate::camera_profiles::default_tone();
         assert_eq!(**standard, expected);
-        // Filmic is a look over Standard with Profile Amount and a stable UUID
+        // Color is a look over Standard with Profile Amount and a stable UUID
         // derived from the pinned digest alone.
-        let filmic_look = filmic.enhanced.as_ref().unwrap();
-        assert_eq!(filmic_look.base_name, CAMERA);
-        assert!(filmic_look.amount.is_some());
-        assert_eq!(filmic_look.uuid.len(), 32);
-        let mut bare = (**filmic).clone();
+        let color_look = color.enhanced.as_ref().unwrap();
+        assert_eq!(color_look.base_name, CAMERA);
+        assert!(color_look.amount.is_some());
+        assert_eq!(color_look.uuid.len(), 32);
+        let mut bare = (**color).clone();
         bare.enhanced = None;
         bare.name = standard.name.clone();
         assert_eq!(bare, **standard);
-        // Filmic keeps neutrals neutral and preserves black and white.
+        // Color keeps neutrals neutral and preserves black and white.
         for v in [0., 0.05, 0.18, 0.5, 0.9] {
-            let out = filmic.finish([v; 3]);
+            let out = color.finish([v; 3]);
             assert!(
                 (out[0] - out[1]).abs() < 1e-4 && (out[1] - out[2]).abs() < 1e-4,
                 "{v}: {out:?}"
             );
         }
-        let black = filmic.finish([0.; 3]);
+        let black = color.finish([0.; 3]);
         assert!(black.iter().all(|c| c.abs() < 1e-4), "{black:?}");
-        let white = filmic.finish([1.; 3]);
+        let white = color.finish([1.; 3]);
         assert!(white.iter().all(|c| (c - 1.).abs() < 1e-3), "{white:?}");
     }
     Ok(())
@@ -167,7 +167,7 @@ fn another_file_with_the_same_name_gets_no_variations() -> Result<()> {
     Ok(())
 }
 
-/// A catalogue profile with a tone curve of its own keeps it: no Standard or Filmic,
+/// A catalogue profile with a tone curve of its own keeps it: no Standard or Color,
 /// and it is listed at the top level by its own name and source.
 #[test]
 fn a_community_profile_with_its_own_curve_is_listed_alone() -> Result<()> {
@@ -211,14 +211,14 @@ fn the_preferred_profile_is_standard() {
     assert_eq!(community::preferred(file.clone(), curved_entry), file);
 }
 
-/// A catalogue can't name one profile as another's Standard or Filmic: XMP couldn't
+/// A catalogue can't name one profile as another's Standard or Color: XMP couldn't
 /// tell them apart.
 #[test]
 fn a_catalogue_naming_a_profile_as_anothers_variation_is_refused() {
     let sources = parse_sources(SOURCES).unwrap();
     let found = [
         ("NIKON Z F.dcp", dcp(CAMERA, FORWARD, Some(LINEAR))),
-        ("Other.dcp", dcp("NIKON Z F Filmic", FORWARD, None)),
+        ("Other.dcp", dcp("NIKON Z F Color", FORWARD, None)),
     ]
     .into_iter()
     .map(|(file, bytes)| Found {
@@ -230,7 +230,7 @@ fn a_catalogue_naming_a_profile_as_anothers_variation_is_refused() {
     let generated = generate(&sources, found).unwrap();
     let error = Catalogue::parse(SOURCES, &generated.catalogue_toml()).unwrap_err();
     assert!(
-        format!("{error:#}").contains("Standard or Filmic"),
+        format!("{error:#}").contains("Standard or Color"),
         "{error:#}"
     );
 }
