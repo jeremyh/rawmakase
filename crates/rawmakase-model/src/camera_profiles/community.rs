@@ -43,24 +43,25 @@ const COLOR_BANDS: &[Band] = &[
     // Reds a touch deeper while keeping rosy lips and cheeks clean.
     Band {
         hue: 8.,
-        width: 20.,
+        width: 16.,
         shift: 0.5,
-        saturation: 1.03,
+        saturation: 1.01,
         value: 0.96,
     },
-    // Skin stays clean, slightly rosy-peach and subtly luminous.
+    // Skin stays clean, gently warm-peach and luminous, offsetting the curve's
+    // midtone saturation boost.
     Band {
         hue: 31.,
         width: 20.,
-        shift: -0.5,
-        saturation: 0.99,
+        shift: 1.25,
+        saturation: 0.94,
         value: 1.015,
     },
     // Yellows gently warmer without compressing warm skin tones.
     Band {
         hue: 58.,
         width: 20.,
-        shift: -2.5,
+        shift: -2.,
         saturation: 0.97,
         value: 0.98,
     },
