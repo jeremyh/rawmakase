@@ -38,82 +38,87 @@ const UUID_SCHEME: &str = "rawmakase-community-look-v1";
 
 /// Hue bands of the Filmic look, in degrees of linear ProPhoto RGB. Saturated hues
 /// gain subtractive depth (slightly lower value) while foliage and purples calm down
-/// and skin stays clean.
+/// and skin stays clean and luminous.
 const FILMIC_BANDS: &[Band] = &[
-    // Reds a touch deeper and slightly warmer.
+    // Reds a touch deeper while keeping rosy lips and cheeks clean.
     Band {
         hue: 8.,
-        width: 22.,
-        shift: 3.,
+        width: 20.,
+        shift: 0.5,
         saturation: 1.03,
-        value: 0.94,
-    },
-    // Skin stays clean and slightly softer, away from red.
-    Band {
-        hue: 31.,
-        width: 22.,
-        shift: 2.,
-        saturation: 0.94,
-        value: 1.,
-    },
-    // Yellows warmer, away from lemon-green.
-    Band {
-        hue: 57.,
-        width: 22.,
-        shift: -5.,
-        saturation: 0.97,
-        value: 0.97,
-    },
-    // Foliage calmer, deeper and slightly more olive-emerald.
-    Band {
-        hue: 95.,
-        width: 35.,
-        shift: -6.5,
-        saturation: 0.83,
-        value: 0.93,
-    },
-    // Aqua and cyan subtly toward classic film teal-cyan.
-    Band {
-        hue: 195.,
-        width: 24.,
-        shift: -5.,
-        saturation: 0.96,
         value: 0.96,
     },
-    // Sky and blues deeper and cleaner, away from violet.
+    // Skin stays clean, slightly rosy-peach and subtly luminous.
+    Band {
+        hue: 31.,
+        width: 20.,
+        shift: -0.5,
+        saturation: 0.99,
+        value: 1.015,
+    },
+    // Yellows gently warmer without compressing warm skin tones.
+    Band {
+        hue: 58.,
+        width: 20.,
+        shift: -2.5,
+        saturation: 0.97,
+        value: 0.98,
+    },
+    // Foliage calmer, deeper and slightly warmer/olive instead of neon green.
+    Band {
+        hue: 95.,
+        width: 32.,
+        shift: -3.5,
+        saturation: 0.86,
+        value: 0.94,
+    },
+    // Aqua and cyan subtly cooler-teal without shifting neutral grey fabrics.
+    Band {
+        hue: 195.,
+        width: 22.,
+        shift: -2.,
+        saturation: 0.97,
+        value: 0.98,
+    },
+    // Sky and blues a touch deeper and cleaner, away from violet.
     Band {
         hue: 238.,
-        width: 28.,
-        shift: -6.,
+        width: 26.,
+        shift: -2.5,
         saturation: 0.99,
-        value: 0.91,
+        value: 0.95,
     },
-    // Purples calmer so digital fringes and shadows stay restrained.
+    // Purples calmer so digital fringes and LED highlights stay restrained.
     Band {
         hue: 290.,
         width: 26.,
-        shift: -4.,
-        saturation: 0.89,
-        value: 0.96,
+        shift: -3.5,
+        saturation: 0.9,
+        value: 0.97,
     },
 ];
 /// Encoded-sRGB highlight saturation roll-off `(start, strength)` for the Filmic
-/// look, letting bright highlights desaturate smoothly toward white.
-const FILMIC_HIGHLIGHT_ROLLOFF: (f32, f32) = (0.55, 0.28);
+/// look, letting bright highlights desaturate smoothly toward white without
+/// draining lit skin tones.
+const FILMIC_HIGHLIGHT_ROLLOFF: (f32, f32) = (0.76, 0.24);
 /// Encoded-sRGB shadow saturation roll-off `(end, strength)` for the Filmic look,
-/// keeping deep shadows velvety rather than muddy.
-const FILMIC_SHADOW_ROLLOFF: (f32, f32) = (0.22, 0.1);
+/// keeping deep shadows clean rather than muddy.
+const FILMIC_SHADOW_ROLLOFF: (f32, f32) = (0.2, 0.08);
 /// Encoded-sRGB points of the Filmic look's curve: protects deep shadow detail,
-/// adds midtone contrast and eases into a gentle highlight shoulder.
+/// adds midtone contrast, keeps upper midtones open and eases into a gentle
+/// highlight shoulder.
 const FILMIC_CURVE: &[[f32; 2]] = &[
     [0., 0.],
-    [0.08, 0.08],
-    [0.22, 0.206],
-    [0.5, 0.502],
-    [0.76, 0.76],
-    [0.9, 0.892],
+    [0.08, 0.078],
+    [0.24, 0.224],
+    [0.5, 0.508],
+    [0.76, 0.78],
+    [0.9, 0.91],
     [1., 1.],
 ];
+/// Scene-referred highlight recovery carried by the Filmic look, giving bright
+/// highlights a softer roll-off before the tone curve.
+const FILMIC_HIGHLIGHTS: f32 = -0.18;
 
 /// Standard and Filmic over `file`, the catalogue profile `entry` read from a file
 /// that holds its exact bytes, in that order; neither when the file has a tone curve
@@ -137,7 +142,7 @@ fn filmic_look(base_name: String, uuid: String) -> Enhanced {
         camera_look: None,
         uuid,
         base_name,
-        highlights: 0.,
+        highlights: FILMIC_HIGHLIGHTS,
         shadows: 0.,
         clarity: 0.,
         contrast: 0.,
