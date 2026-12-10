@@ -40,29 +40,31 @@ const UUID_SCHEME: &str = "rawmakase-community-look-v1";
 /// gain subtractive depth (slightly lower value) while foliage and purples calm down
 /// and skin stays clean and luminous.
 const COLOR_BANDS: &[Band] = &[
-    // Reds a touch deeper while keeping rosy lips and cheeks clean.
+    // Reds a touch calmer and nudged gently toward peach so lips and flushed skin
+    // stay natural rather than turning magenta.
     Band {
         hue: 8.,
         width: 16.,
-        shift: 0.5,
-        saturation: 1.01,
-        value: 0.96,
+        shift: 1.5,
+        saturation: 0.95,
+        value: 0.97,
     },
-    // Skin stays clean, gently warm-peach and luminous, offsetting the curve's
-    // midtone saturation boost.
+    // Skin stays neutral-peach and luminous, offsetting the RGB S-curve's midtone
+    // saturation boost without pushing olive complexions toward green.
     Band {
         hue: 31.,
         width: 20.,
-        shift: 1.25,
-        saturation: 0.94,
-        value: 1.015,
+        shift: 0.2,
+        saturation: 0.95,
+        value: 1.012,
     },
-    // Yellows gently warmer without compressing warm skin tones.
+    // Yellows gently warmer, catching green canopy bounce on olive skin without
+    // dragging clean indoor skin toward orange.
     Band {
         hue: 58.,
         width: 20.,
-        shift: -2.,
-        saturation: 0.97,
+        shift: -2.75,
+        saturation: 0.96,
         value: 0.98,
     },
     // Foliage calmer, deeper and slightly warmer/olive instead of neon green.
@@ -103,17 +105,17 @@ const COLOR_BANDS: &[Band] = &[
 /// draining lit skin tones.
 const COLOR_HIGHLIGHT_ROLLOFF: (f32, f32) = (0.76, 0.24);
 /// Encoded-sRGB shadow saturation roll-off `(end, strength)` for the Color look,
-/// keeping deep shadows clean rather than muddy.
-const COLOR_SHADOW_ROLLOFF: (f32, f32) = (0.2, 0.08);
-/// Encoded-sRGB points of the Color look's curve: protects deep shadow detail,
-/// adds midtone contrast, keeps upper midtones open and eases into a gentle
-/// highlight shoulder.
+/// keeping deep shadows clean without draining warmth from shaded skin.
+const COLOR_SHADOW_ROLLOFF: (f32, f32) = (0.18, 0.05);
+/// Encoded-sRGB points of the Color look's curve: anchors shadows for tonal
+/// depth, adds midtone contrast, keeps upper midtones open and eases into a
+/// gentle highlight shoulder.
 const COLOR_CURVE: &[[f32; 2]] = &[
     [0., 0.],
-    [0.08, 0.078],
-    [0.24, 0.224],
-    [0.5, 0.508],
-    [0.76, 0.78],
+    [0.08, 0.072],
+    [0.24, 0.216],
+    [0.5, 0.506],
+    [0.76, 0.778],
     [0.9, 0.91],
     [1., 1.],
 ];
