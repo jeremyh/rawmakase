@@ -711,7 +711,9 @@ impl Editor {
             measure_crop: job.measure_crop,
         });
     }
-    /// A magnifier render arrived.
+    /// A magnifier render arrived. Its texels are image pixels, each drawn
+    /// across a whole number of screen pixels (the level), so it is sampled as
+    /// hard pixels: even squares at any level, and no half-pixel blur at 1×.
     pub(in crate::app) fn magnifier_rendered(
         &mut self,
         ctx: &egui::Context,
@@ -725,10 +727,19 @@ impl Editor {
             } => {
                 let size = [image.width as usize, image.height as usize];
                 let image = egui::ColorImage::from_rgb(size, &display_rgb);
-                Picture::upload(&mut self.preview.magnifier.texture, ctx, "magnifier", image);
+                Picture::upload_with(
+                    &mut self.preview.magnifier.texture,
+                    ctx,
+                    "magnifier",
+                    image,
+                    egui::TextureOptions::NEAREST,
+                );
             }
             crate::app::worker::PreviewSurface::GpuLease { sdr, .. } => {
-                if let Some((id, size)) = self.presentation.present_lease(&sdr) {
+                if let Some((id, size)) = self
+                    .presentation
+                    .present_lease_filtered(&sdr, egui::TextureFilter::Nearest)
+                {
                     self.preview.magnifier.texture =
                         Some(Picture::presented_lease(id, size, sdr, None));
                 }
@@ -740,7 +751,13 @@ impl Editor {
             } => {
                 let size = [width as usize, height as usize];
                 let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-                Picture::upload(&mut self.preview.magnifier.texture, ctx, "magnifier", image);
+                Picture::upload_with(
+                    &mut self.preview.magnifier.texture,
+                    ctx,
+                    "magnifier",
+                    image,
+                    egui::TextureOptions::NEAREST,
+                );
             }
         }
         let magnifier = &mut self.preview.magnifier;
@@ -875,6 +892,35 @@ mod tests {
         assert!(editor.preview.magnifier.texture.is_none());
     }
 
+    /// The lens shows its rendered region's pixels as hard squares, as the
+    /// Library's lens does, while the fitted preview it stands in from stays
+    /// smooth.
+    #[test]
+    fn the_lens_shows_hard_pixels() {
+        let ctx = egui::Context::default();
+        let mut editor = developing(&ctx);
+        let (task, _) = editor.preview.magnifier.task.start();
+        editor.magnifier_rendered(
+            &ctx,
+            crate::app::worker::PreviewSurface::CpuRgb8 {
+                image: crate::rendered::Rendered {
+                    width: 1,
+                    height: 1,
+                    pixels: vec![[1.; 3]],
+                },
+                display_rgb: vec![255; 3],
+                navigator: None,
+            },
+            crate::app::worker::RenderStage::Fit,
+            task,
+        );
+        let options = |id| ctx.tex_manager().read().meta(id).map(|m| m.options);
+        let lens = editor.preview.magnifier.texture.as_ref().unwrap().id();
+        assert_eq!(options(lens), Some(egui::TextureOptions::NEAREST));
+        let fitted = editor.preview.texture.as_ref().unwrap().id();
+        assert_eq!(options(fitted), Some(egui::TextureOptions::LINEAR));
+    }
+
     /// Over the photo, the cue beside the pointer stays away while the lens
     /// shows, and while the lens is withheld because the view keeps the pointer
     /// for something else: a tool, Before/After or the camera's thumbnail.
@@ -1002,6 +1048,65 @@ mod tests {
                     e.toolbar(ui);
                 });
                 e.magnifier_cue(ctx);
+            },
+        );
+    }
+
+    /// The lens at 8× over a rendered region: a smooth gradient, a one-pixel
+    /// checker and a thin diagonal, each image pixel an even, hard-edged square.
+    #[test]
+    fn shots_magnifier_lens_8x() {
+        const SIDE: u32 = 120;
+        let photo = Rect::from_min_size(Pos2::new(20., 20.), Vec2::splat(280.));
+        crate::app::ui::shots::shot(
+            "magnifier_lens_8x",
+            Vec2::new(320., 320.),
+            |e, ctx| {
+                let rgb: Vec<u8> = (0..SIDE * SIDE)
+                    .flat_map(|i| {
+                        let (x, y) = (i % SIDE, i / SIDE);
+                        let base = [60 + x, 90 + y / 2, 200 - x / 2].map(|v| v as u8);
+                        if x.abs_diff(y) <= 1 {
+                            [30, 30, 30]
+                        } else if x > 64 && y < 56 && (x + y) % 2 == 0 {
+                            [240, 240, 240]
+                        } else {
+                            base
+                        }
+                    })
+                    .collect();
+                let (task, _) = e.preview.magnifier.task.start();
+                e.preview.magnifier.pending = Some([0, 0, SIDE, SIDE]);
+                e.magnifier_rendered(
+                    ctx,
+                    crate::app::worker::PreviewSurface::CpuRgb8 {
+                        image: crate::rendered::Rendered {
+                            width: SIDE,
+                            height: SIDE,
+                            pixels: vec![[0.; 3]; (SIDE * SIDE) as usize],
+                        },
+                        display_rgb: rgb,
+                        navigator: None,
+                    },
+                    crate::app::worker::RenderStage::Fit,
+                    task,
+                );
+            },
+            |e, ctx| {
+                crate::app::ui::shots::panel(ctx, 320., |ui| {
+                    ui.set_height(320.);
+                    let size = [SIDE, SIDE];
+                    let pos = photo.center();
+                    let aim = Aim::new(pos, photo, size, 8., ui.ctx().pixels_per_point())
+                        .expect("the photo is wider than the lens");
+                    let sharp = e
+                        .preview
+                        .magnifier
+                        .texture
+                        .as_ref()
+                        .map(|t| (t.id(), [0., 0., SIDE as f32, SIDE as f32]));
+                    paint_lens(ui, pos, &aim, 8., sharp, None, size);
+                });
             },
         );
     }

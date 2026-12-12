@@ -4,7 +4,8 @@
 //!
 //! Responsibilities:
 //! - Maps pooled GPU [`TextureLease`]s (keyed by their globally unique slot ID) to
-//!   native `egui::TextureId`s via [`egui_wgpu::RenderState`], reusing the existing
+//!   native `egui::TextureId`s via [`egui_wgpu::RenderState`], one for each
+//!   [`egui::TextureFilter`] a slot is drawn with, reusing the existing
 //!   registration whenever the presenter reuses a pooled slot at a newer generation,
 //!   and garbage-collecting registrations once their [`WeakTextureId`] dies (both
 //!   pool and all external leases dropped).
@@ -23,7 +24,11 @@ trait TextureRegistry {
     type Handle;
     type Upload;
 
-    fn register_lease(&mut self, lease: &Self::Handle) -> egui::TextureId;
+    fn register_lease(
+        &mut self,
+        lease: &Self::Handle,
+        filter: egui::TextureFilter,
+    ) -> egui::TextureId;
     fn upload_hdr(
         &mut self,
         frame: &CpuHdrFrame,
@@ -48,7 +53,10 @@ struct UploadedHdrSlot<U> {
 /// Core registration & GC tables, parameterized only internally so deterministic
 /// unit tests can verify every lifecycle transition without a GPU window.
 struct Cache<W, U> {
-    leases: HashMap<u64, RegisteredLease<W>>,
+    /// Keyed by slot ID and filter: a native registration fixes its sampler, and
+    /// a pooled slot drawn smoothly in one pane can come back to one drawn as
+    /// hard pixels, such as the magnifier's.
+    leases: HashMap<(u64, egui::TextureFilter), RegisteredLease<W>>,
     hdr_slots: [Option<UploadedHdrSlot<U>>; Slot::COUNT],
 }
 
@@ -67,16 +75,17 @@ impl<W, U> Cache<W, U> {
         registry: &mut R,
         slot_id: u64,
         generation: u64,
+        filter: egui::TextureFilter,
         handle: &R::Handle,
         make_weak: impl FnOnce() -> W,
     ) -> egui::TextureId {
-        if let Some(entry) = self.leases.get_mut(&slot_id) {
+        if let Some(entry) = self.leases.get_mut(&(slot_id, filter)) {
             entry.generation = generation;
             return entry.id;
         }
-        let id = registry.register_lease(handle);
+        let id = registry.register_lease(handle, filter);
         self.leases.insert(
-            slot_id,
+            (slot_id, filter),
             RegisteredLease {
                 weak: make_weak(),
                 id,
@@ -159,13 +168,20 @@ impl TextureRegistry for WgpuRegistry<'_> {
     type Handle = TextureLease;
     type Upload = wgpu::Texture;
 
-    fn register_lease(&mut self, lease: &TextureLease) -> egui::TextureId {
+    fn register_lease(
+        &mut self,
+        lease: &TextureLease,
+        filter: egui::TextureFilter,
+    ) -> egui::TextureId {
         let view = lease.texture().create_view(&Default::default());
-        self.0.renderer.write().register_native_texture(
-            &self.0.device,
-            &view,
-            wgpu::FilterMode::Linear,
-        )
+        let filter = match filter {
+            egui::TextureFilter::Nearest => wgpu::FilterMode::Nearest,
+            egui::TextureFilter::Linear => wgpu::FilterMode::Linear,
+        };
+        self.0
+            .renderer
+            .write()
+            .register_native_texture(&self.0.device, &view, filter)
     }
 
     fn upload_hdr(
@@ -274,9 +290,9 @@ impl Presentation {
         self.render_state.is_some()
     }
 
-    /// Registers `lease` with `egui_wgpu` (or reuses its existing registration
-    /// when the same pooled slot was rewritten at a newer generation) and returns
-    /// its `(TextureId, [width, height])`.
+    /// Registers `lease` with `egui_wgpu`, sampled smoothly (or reuses its existing
+    /// registration when the same pooled slot was rewritten at a newer
+    /// generation) and returns its `(TextureId, [width, height])`.
     ///
     /// Callers must keep `lease` alive for as long as the returned `TextureId` is
     /// displayed so the engine's presenter never overwrites the backing texture.
@@ -284,13 +300,25 @@ impl Presentation {
         &mut self,
         lease: &TextureLease,
     ) -> Option<(egui::TextureId, [usize; 2])> {
+        self.present_lease_filtered(lease, egui::TextureFilter::Linear)
+    }
+
+    /// [`Self::present_lease`], sampled with `filter`.
+    pub(in crate::app) fn present_lease_filtered(
+        &mut self,
+        lease: &TextureLease,
+        filter: egui::TextureFilter,
+    ) -> Option<(egui::TextureId, [usize; 2])> {
         let state = self.render_state.as_ref()?;
         let mut registry = WgpuRegistry(state);
-        let id =
-            self.cache
-                .present_lease(&mut registry, lease.id(), lease.generation(), lease, || {
-                    lease.weak_id()
-                });
+        let id = self.cache.present_lease(
+            &mut registry,
+            lease.id(),
+            lease.generation(),
+            filter,
+            lease,
+            || lease.weak_id(),
+        );
         let [w, h] = lease.size();
         Some((id, [w as usize, h as usize]))
     }
@@ -367,6 +395,7 @@ mod tests {
         next_id: u64,
         live: HashSet<egui::TextureId>,
         register_calls: usize,
+        filters: HashMap<egui::TextureId, egui::TextureFilter>,
         upload_calls: usize,
         update_calls: usize,
         freed: Vec<egui::TextureId>,
@@ -376,11 +405,12 @@ mod tests {
         type Handle = u64;
         type Upload = u64;
 
-        fn register_lease(&mut self, _lease: &u64) -> egui::TextureId {
+        fn register_lease(&mut self, _lease: &u64, filter: egui::TextureFilter) -> egui::TextureId {
             self.next_id += 1;
             self.register_calls += 1;
             let id = egui::TextureId::User(self.next_id);
             self.live.insert(id);
+            self.filters.insert(id, filter);
             id
         }
 
@@ -427,6 +457,36 @@ mod tests {
         }
     }
 
+    const LINEAR: egui::TextureFilter = egui::TextureFilter::Linear;
+    const NEAREST: egui::TextureFilter = egui::TextureFilter::Nearest;
+
+    /// A pooled slot drawn smoothly and then as hard pixels gets a registration
+    /// for each, each reused at its own filter, and both freed once it dies.
+    #[test]
+    fn lease_cache_registers_a_slot_once_per_filter() {
+        let mut reg = FakeRegistry::default();
+        let mut cache: Cache<Weak<()>, u64> = Cache::default();
+        let slot = Arc::new(());
+        let smooth = cache.present_lease(&mut reg, 1, 10, LINEAR, &1, || Arc::downgrade(&slot));
+        let hard = cache.present_lease(&mut reg, 1, 11, NEAREST, &1, || Arc::downgrade(&slot));
+        assert_ne!(smooth, hard);
+        assert_eq!(reg.filters[&smooth], LINEAR);
+        assert_eq!(reg.filters[&hard], NEAREST);
+        assert_eq!(
+            cache.present_lease(&mut reg, 1, 12, LINEAR, &1, || Arc::downgrade(&slot)),
+            smooth
+        );
+        assert_eq!(
+            cache.present_lease(&mut reg, 1, 12, NEAREST, &1, || Arc::downgrade(&slot)),
+            hard
+        );
+        assert_eq!(reg.register_calls, 2);
+        drop(slot);
+        cache.gc_leases(&mut reg, |w| w.strong_count() > 0);
+        assert!(reg.live.is_empty());
+        assert!(cache.leases.is_empty());
+    }
+
     #[test]
     fn lease_cache_reuses_registration_pins_live_and_gcs_only_dead_slots() {
         let mut reg = FakeRegistry::default();
@@ -435,7 +495,7 @@ mod tests {
         // Simulate pool owning slot 1 and lending a lease to the UI.
         let pool_slot_1 = Arc::new(());
         let ui_lease_1 = Arc::clone(&pool_slot_1);
-        let id1 = cache.present_lease(&mut reg, 1, 10, &1, || Arc::downgrade(&pool_slot_1));
+        let id1 = cache.present_lease(&mut reg, 1, 10, LINEAR, &1, || Arc::downgrade(&pool_slot_1));
         assert_eq!(reg.register_calls, 1);
         assert!(reg.live.contains(&id1));
 
@@ -445,10 +505,11 @@ mod tests {
         cache.gc_leases(&mut reg, |w| w.strong_count() > 0);
         assert!(reg.freed.is_empty(), "slot still alive in pool");
         let ui_lease_1b = Arc::clone(&pool_slot_1);
-        let id1_reused = cache.present_lease(&mut reg, 1, 11, &1, || Arc::downgrade(&pool_slot_1));
+        let id1_reused =
+            cache.present_lease(&mut reg, 1, 11, LINEAR, &1, || Arc::downgrade(&pool_slot_1));
         assert_eq!(id1_reused, id1);
         assert_eq!(reg.register_calls, 1, "reused existing native registration");
-        assert_eq!(cache.leases[&1].generation, 11);
+        assert_eq!(cache.leases[&(1, LINEAR)].generation, 11);
 
         // Pool evicts slot 1 (e.g. window resized or renderer panicked), but the UI
         // still displays ui_lease_1b: GC MUST keep id1 registered.
