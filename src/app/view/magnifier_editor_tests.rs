@@ -163,7 +163,17 @@ fn zoomed_in_the_wheel_steps_the_loupes_magnifier() -> anyhow::Result<()> {
         assert!(std::time::Instant::now() < deadline, "the lens shows");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    for (delta, level) in [(1., 1), (1., 2), (1., 2), (-1., 1), (-1., 0), (-1., 0)] {
+    let steps = [
+        (1., 1),
+        (1., 2),
+        (1., 3),
+        (1., 3),
+        (-1., 2),
+        (-1., 1),
+        (-1., 0),
+        (-1., 0),
+    ];
+    for (delta, level) in steps {
         let wheel = egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Line,
             delta: egui::vec2(0., delta),

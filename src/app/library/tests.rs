@@ -3631,9 +3631,9 @@ fn zoomed_in_the_loupes_lens_reads_its_own_region() -> Result<()> {
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(1200., 800.),
+                    egui::vec2(600., 400.),
                 )),
-                events: vec![egui::Event::PointerMoved(egui::pos2(600., 380.))],
+                events: vec![egui::Event::PointerMoved(egui::pos2(300., 180.))],
                 ..Default::default()
             },
             |ui| {
@@ -3658,19 +3658,19 @@ fn zoomed_in_the_loupes_lens_reads_its_own_region() -> Result<()> {
     let cursor = settle(&mut library, &mut zoom);
     let regions = &library.ui.loupe.regions;
     assert_eq!(regions.full, Some([3000, 2000]));
-    // The view: 1200 by 800 points at 1600%, so at most 50 image pixels tall.
+    // The view: 600 by 400 points at 1600%, so at most 25 image pixels tall.
     let [_, view_height] = size(&regions.region).expect("the view's region");
-    assert!(view_height <= 50, "{view_height}");
-    // The lens's, wider than the 240-point lens at its top level, 4×, around
+    assert!(view_height <= 25, "{view_height}");
+    // The lens's, wider than the 240-point lens at its top level, 8×, around
     // the pointer: zoomed in this far, 1× would show less than the view.
-    assert_eq!(size(&regions.lens), Some([96, 96]));
+    assert_eq!(size(&regions.lens), Some([48, 48]));
     assert_eq!(cursor, egui::CursorIcon::None);
 
     zoom.level = 0.25;
     settle(&mut library, &mut zoom);
     let regions = &library.ui.loupe.regions;
     let [w, h] = size(&regions.region).expect("the view's region");
-    assert!(w <= 1200 && h <= 800, "{w}x{h}, not the view's size");
+    assert!(w <= 600 && h <= 400, "{w}x{h}, not the view's size");
     // At 25%, 1× magnifies the view four times: the lens shows it.
     assert_eq!(size(&regions.lens), Some([384, 384]));
     Ok(())

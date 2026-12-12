@@ -20,8 +20,10 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use std::{path::PathBuf, sync::Arc};
 
 /// Screen pixels per image pixel the magnifier offers, as its menu names them (1×
-/// is 100%, whatever the view's zoom); the wheel steps through them.
-const LEVELS: [(f32, &str); 3] = [(1., "1×"), (2., "2×"), (4., "4×")];
+/// is 100%, whatever the view's zoom); the wheel steps through them. 8× lets the
+/// lens still magnify the view zoomed in to 400%, and on a small high-density
+/// display, where 4× of an image pixel is little to see.
+const LEVELS: [(f32, &str); 4] = [(1., "1×"), (2., "2×"), (4., "4×"), (8., "8×")];
 /// How many times the lens enlarges the view at least: a lens no larger than
 /// the photo beside it shows nothing new. Short of it, the lens shows the
 /// first level that reaches it, or the top level when none does.
@@ -986,8 +988,10 @@ mod tests {
         assert_eq!(magnifier.level(0.95), 2.);
         assert_eq!(magnifier.level(1.), 2.);
         assert_eq!(magnifier.level(1.5), 4.);
+        assert_eq!(magnifier.level(2.5), 8.);
+        assert_eq!(magnifier.level(4.), 8.);
         // Past what the top level can double, the top level.
-        assert_eq!(magnifier.level(8.), 4.);
+        assert_eq!(magnifier.level(16.), 8.);
         let magnifier = Magnifier {
             level: 2,
             ..Default::default()
@@ -1008,9 +1012,10 @@ mod tests {
         assert_eq!(magnifier.level(0.2), 2.);
         magnifier.scroll(1., 0.2);
         magnifier.scroll(1., 0.2);
-        assert_eq!(magnifier.level(0.2), 4.);
+        magnifier.scroll(1., 0.2);
+        assert_eq!(magnifier.level(0.2), 8.);
         magnifier.scroll(-1., 0.2);
-        assert_eq!(magnifier.level(0.2), 2.);
+        assert_eq!(magnifier.level(0.2), 4.);
         // Near 100% the lens shows 2× though 1× is chosen; up steps from 2×.
         let mut magnifier = Magnifier::default();
         magnifier.scroll(1., 0.95);
@@ -1056,7 +1061,15 @@ mod tests {
         frame(&mut editor, 0.);
         let pan = editor.view.zoom.pan;
         assert_eq!(editor.toolbar_magnifier_level(), 2.);
-        for (delta, level) in [(1., 4.), (1., 4.), (-1., 2.), (-1., 2.)] {
+        let steps = [
+            (1., 4.),
+            (1., 8.),
+            (1., 8.),
+            (-1., 4.),
+            (-1., 2.),
+            (-1., 2.),
+        ];
+        for (delta, level) in steps {
             frame(&mut editor, delta);
             // The rest of a smooth scroll, which would pan.
             frame(&mut editor, 0.);
