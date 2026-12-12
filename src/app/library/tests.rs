@@ -3555,7 +3555,7 @@ fn the_loupes_own_view_magnifies_from_the_full_resolution_file() -> Result<()> {
     assert!(library.loupe_develops().is_none());
     assert!(library.loupe_zoomable());
     let mut zoom = crate::app::view::navigator::Zoom::default();
-    let magnifier = crate::app::view::magnifier::Magnifier::default();
+    let mut magnifier = crate::app::view::magnifier::Magnifier::default();
     let mut frame = |library: &mut Library, lens: bool| {
         ctx.run_ui(
             egui::RawInput {
@@ -3571,7 +3571,7 @@ fn the_loupes_own_view_magnifies_from_the_full_resolution_file() -> Result<()> {
                     ui,
                     &mut zoom,
                     true,
-                    lens.then_some(&magnifier),
+                    lens.then_some(&mut magnifier),
                     Default::default(),
                 );
             },
@@ -3601,7 +3601,7 @@ fn the_loupes_own_view_magnifies_from_the_full_resolution_file() -> Result<()> {
     Ok(())
 }
 /// Zoomed in, the Loupe's own view reads the lens's pixels at 1:1 apart from
-/// the view's: at 400% in a view fewer image pixels tall than the lens needs,
+/// the view's: at 1600% in a view fewer image pixels tall than the lens needs,
 /// the lens is still sharp, and below 100% the view's region stays the size
 /// of the view, not the photo's 1:1. The lens hides the pointer, which the
 /// view's grab cursor does not bring back.
@@ -3624,9 +3624,9 @@ fn zoomed_in_the_loupes_lens_reads_its_own_region() -> Result<()> {
     library.open_loupe();
     let mut zoom = crate::app::view::navigator::Zoom::default();
     zoom.on = true;
-    zoom.level = 4.;
-    let magnifier = crate::app::view::magnifier::Magnifier::default();
-    let frame = |library: &mut Library, zoom: &mut crate::app::view::navigator::Zoom| {
+    zoom.level = 16.;
+    let mut magnifier = crate::app::view::magnifier::Magnifier::default();
+    let mut frame = |library: &mut Library, zoom: &mut crate::app::view::navigator::Zoom| {
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -3637,13 +3637,13 @@ fn zoomed_in_the_loupes_lens_reads_its_own_region() -> Result<()> {
                 ..Default::default()
             },
             |ui| {
-                library.grid(ui, zoom, true, Some(&magnifier), Default::default());
+                library.grid(ui, zoom, true, Some(&mut magnifier), Default::default());
             },
         );
         output.textures_delta.clear();
         output.platform_output.cursor_icon
     };
-    let settle = |library: &mut Library, zoom: &mut crate::app::view::navigator::Zoom| {
+    let mut settle = |library: &mut Library, zoom: &mut crate::app::view::navigator::Zoom| {
         frame(library, zoom);
         library.ui.loupe.wait(&ctx);
         for _ in 0..3 {
@@ -3658,11 +3658,12 @@ fn zoomed_in_the_loupes_lens_reads_its_own_region() -> Result<()> {
     let cursor = settle(&mut library, &mut zoom);
     let regions = &library.ui.loupe.regions;
     assert_eq!(regions.full, Some([3000, 2000]));
-    // The view: 1200 by 800 points at 400%, so at most 200 image pixels tall.
+    // The view: 1200 by 800 points at 1600%, so at most 50 image pixels tall.
     let [_, view_height] = size(&regions.region).expect("the view's region");
-    assert!(view_height <= 200, "{view_height}");
-    // The lens's, wider than the 240-point lens at 100%, around the pointer.
-    assert_eq!(size(&regions.lens), Some([384, 384]));
+    assert!(view_height <= 50, "{view_height}");
+    // The lens's, wider than the 240-point lens at its top level, 4×, around
+    // the pointer: zoomed in this far, 1× would show less than the view.
+    assert_eq!(size(&regions.lens), Some([96, 96]));
     assert_eq!(cursor, egui::CursorIcon::None);
 
     zoom.level = 0.25;
@@ -3670,6 +3671,7 @@ fn zoomed_in_the_loupes_lens_reads_its_own_region() -> Result<()> {
     let regions = &library.ui.loupe.regions;
     let [w, h] = size(&regions.region).expect("the view's region");
     assert!(w <= 1200 && h <= 800, "{w}x{h}, not the view's size");
+    // At 25%, 1× magnifies the view four times: the lens shows it.
     assert_eq!(size(&regions.lens), Some([384, 384]));
     Ok(())
 }
@@ -3695,7 +3697,7 @@ fn moving_on_with_the_magnifier_lets_the_last_photos_decode_go() -> Result<()> {
     library.select(Some(first));
     library.open_loupe();
     let mut zoom = crate::app::view::navigator::Zoom::default();
-    let magnifier = crate::app::view::magnifier::Magnifier::default();
+    let mut magnifier = crate::app::view::magnifier::Magnifier::default();
     let mut frame = |library: &mut Library, pointer: egui::Event| {
         ctx.run_ui(
             egui::RawInput {
@@ -3707,7 +3709,13 @@ fn moving_on_with_the_magnifier_lets_the_last_photos_decode_go() -> Result<()> {
                 ..Default::default()
             },
             |ui| {
-                library.grid(ui, &mut zoom, true, Some(&magnifier), Default::default());
+                library.grid(
+                    ui,
+                    &mut zoom,
+                    true,
+                    Some(&mut magnifier),
+                    Default::default(),
+                );
             },
         )
         .textures_delta

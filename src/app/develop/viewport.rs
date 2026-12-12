@@ -760,10 +760,19 @@ impl Editor {
             self.view.glide = None;
             pan_over(&mut self.view.zoom, delta, dragged, on_before);
         }
+        // The magnifier over the edit at any zoom, in Develop or the Library's
+        // Loupe, when no tool owns the pointer and it isn't on the minimap.
+        let lens_free = self.view.zoom_anim.is_none()
+            && self.view.compare == before_after::Compare::Off
+            && self.view.is(Tool::None)
+            && !response.dragged();
+        let lens = self.view.magnifier.on && lens_free && !on_minimap;
         // Two fingers on a trackpad (or a mouse wheel) pan a zoomed-in photo,
-        // unless the wheel sizes the open brush, spot or red eye circle; with
-        // Space held for the Hand tool they pan then too.
+        // unless the wheel sizes the open brush, spot or red eye circle, or the
+        // magnifier's level under the lens; with Space held for the Hand tool
+        // they pan then too.
         let pointer_down = ui.input(|i| i.pointer.any_down());
+        let over_lens = lens && response.hover_pos().is_some_and(|p| rect.contains(p));
         let sizes_tool = !self.view.compare.shows_before()
             && !hand_held
             && (self.view.retouching()
@@ -776,6 +785,7 @@ impl Editor {
             && !on_minimap
             && !pointer_down
             && !sizes_tool
+            && !over_lens
             && !self.view.is(Tool::Crop)
         {
             let on_before = response.hover_pos().is_some_and(|p| on_after(p) != p);
@@ -833,15 +843,9 @@ impl Editor {
                 egui::CursorIcon::ZoomIn
             });
         }
-        // The magnifier over the edit at any zoom, in Develop or the Library's
-        // Loupe, when no tool owns the pointer and it isn't on the minimap.
         // Where the view keeps the pointer for something else, the cue beside
         // the pointer stays away too.
-        let lens_free = self.view.zoom_anim.is_none()
-            && self.view.compare == before_after::Compare::Off
-            && self.view.is(Tool::None)
-            && !response.dragged();
-        if self.view.magnifier.on && lens_free && !on_minimap {
+        if lens {
             self.magnifier_ui(ui, response.hover_pos(), rect);
         } else if self.view.magnifier.on && !lens_free && (response.hovered() || response.dragged())
         {

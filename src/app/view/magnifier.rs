@@ -2,12 +2,14 @@
 //! Library's single photo): a lens that follows the pointer over the photo in
 //! Develop or the Library's Loupe and shows what is under it at 100% or more, so
 //! focus and noise can be checked without zooming in and losing the framing. It
-//! works at any zoom; its level is in image pixels, not relative to the view's.
-//! Shift+Z or the toolbar shows or hides it. While it is on, a small lens rides
-//! beside the pointer wherever the lens itself isn't shown, so turning it on
-//! away from the photo visibly does something. The toolbar's
-//! menu sets its level. It renders in its own lane of the renderer: only a region a little larger than the circle, at full resolution, so
-//! small pointer moves need no new render. Until that render lands, the fitted
+//! works at any zoom; its level is in image pixels, not relative to the view's,
+//! but it always magnifies the view at least twice: zoomed in to 150%, a lens
+//! set to 1× shows 4×. Shift+Z or the toolbar shows or hides it. While it is
+//! on, a small lens rides beside the pointer wherever the lens itself isn't
+//! shown, so turning it on away from the photo visibly does something. The
+//! toolbar's menu, or the wheel over the lens at any zoom, sets its level. It
+//! renders in its own lane of the renderer: only a region a little larger than
+//! the circle, at full resolution, so small pointer moves need no new render. Until that render lands, the fitted
 //! preview is magnified in its place.
 use crate::app::Editor;
 use crate::app::develop::state::Picture;
@@ -18,8 +20,12 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use std::{path::PathBuf, sync::Arc};
 
 /// Screen pixels per image pixel the magnifier offers, as its menu names them (1×
-/// is 100%, whatever the view's zoom).
+/// is 100%, whatever the view's zoom); the wheel steps through them.
 const LEVELS: [(f32, &str); 3] = [(1., "1×"), (2., "2×"), (4., "4×")];
+/// How many times the lens enlarges the view at least: a lens no larger than
+/// the photo beside it shows nothing new. Short of it, the lens shows the
+/// first level that reaches it, or the top level when none does.
+const LEAST_MAGNIFICATION: f32 = 2.;
 /// The toolbar's loupe control: its button, and its level menu naming the level
 /// or, short of room, a chevron alone.
 const BUTTON_WIDTH: f32 = 32.;
@@ -37,16 +43,66 @@ const MARGIN: f32 = 1.6;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(in crate::app) struct Magnifier {
     pub(in crate::app) on: bool,
-    /// Index into [`LEVELS`].
+    /// Index into [`LEVELS`]: the level chosen, which the lens shows where it
+    /// magnifies the view enough (see [`LEAST_MAGNIFICATION`]).
     level: usize,
+    /// Wheel notches scrolled towards the next level.
+    wheel: f32,
     /// Turned on since the photo views last drew: the cue waits a frame, until
     /// they have shown whether the lens is out under the pointer.
     fresh: bool,
 }
 impl Magnifier {
-    pub(in crate::app) fn level(&self) -> f32 {
-        LEVELS[self.level].0
+    /// The level the lens shows over a view drawn at `view` screen pixels per
+    /// image pixel.
+    pub(in crate::app) fn level(&self, view: f32) -> f32 {
+        LEVELS[self.shown(view)].0
     }
+    /// Index into [`LEVELS`] of the level the lens shows at `view`: the one
+    /// chosen, or the least that magnifies the view enough.
+    fn shown(&self, view: f32) -> usize {
+        self.level.max(least(view))
+    }
+    /// The wheel over the lens this frame steps the level it shows at `view`.
+    pub(in crate::app) fn read_wheel(&mut self, ui: &egui::Ui, view: f32) {
+        let lines: f32 = ui
+            .input(crate::app::develop::tools::brush_scroll::Scroll::read)
+            .iter()
+            .map(|s| s.lines)
+            .sum();
+        if lines != 0. {
+            self.scroll(lines, view);
+        }
+    }
+    /// A wheel scroll of `lines` notches at `view`: a whole notch either way steps
+    /// from the level shown, never below the least that magnifies the view enough.
+    fn scroll(&mut self, lines: f32, view: f32) {
+        self.wheel += lines;
+        let shown = self.shown(view);
+        if self.wheel >= 1. {
+            self.level = (shown + 1).min(LEVELS.len() - 1);
+            self.wheel = 0.;
+        } else if self.wheel <= -1. {
+            self.level = shown.saturating_sub(1).max(least(view));
+            self.wheel = 0.;
+        }
+    }
+}
+
+/// Index into [`LEVELS`] of the least level that enlarges a view drawn at `view`
+/// screen pixels per image pixel [`LEAST_MAGNIFICATION`] times, or the top one.
+fn least(view: f32) -> usize {
+    let wanted = view * LEAST_MAGNIFICATION * (1. - 1e-3);
+    LEVELS
+        .iter()
+        .position(|(level, _)| *level >= wanted)
+        .unwrap_or(LEVELS.len() - 1)
+}
+
+/// Screen pixels per image pixel of a photo `size` image pixels wide drawn
+/// `rect` points wide: the view's zoom, as the magnifier's levels count it.
+pub(in crate::app) fn view_scale(rect: Rect, size: [u32; 2], ppp: f32) -> f32 {
+    rect.width() * ppp / size[0].max(1) as f32
 }
 
 /// What the magnifier was last rendered with: the same job is not rendered again.
@@ -365,7 +421,8 @@ impl Editor {
         use crate::app::ui::design::Tone;
         use crate::app::ui::icons::{self, Icon};
         use crate::app::ui::widgets::{Joined, menu_item, named, toolbar_segment};
-        let level = self.view.magnifier.level;
+        let least = least(self.magnifier_view());
+        let level = self.view.magnifier.level.max(least);
         let blocked = self.magnifier_blocked();
         let usable = blocked.is_none();
         let why = blocked.unwrap_or_default();
@@ -414,16 +471,24 @@ impl Editor {
             if usable {
                 let menu = menu.on_hover_text(format!("Magnifier level: {}", LEVELS[level].1));
                 egui::Popup::menu(&menu).show(|ui| {
-                    crate::app::ui::widgets::menu_width(ui, 0.);
+                    // Room for the note under the levels; without it, as wide as
+                    // the levels need.
+                    crate::app::ui::widgets::menu_width(ui, if least > 0 { 156. } else { 0. });
                     ui.spacing_mut().item_spacing.y = 0.;
                     for (i, (_, name)) in LEVELS.iter().enumerate() {
-                        if menu_item(ui, name, "", true, i == level) {
+                        if menu_item(ui, name, "", i >= least, i == level) {
                             self.view.magnifier.level = i;
                             if !self.view.magnifier.on {
                                 self.toggle_magnifier();
                             }
                             ui.close();
                         }
+                    }
+                    if least > 0 {
+                        crate::app::ui::widgets::menu_note(
+                            ui,
+                            &format!("{} or more at this zoom", LEVELS[least].1),
+                        );
                     }
                 });
             } else {
@@ -456,6 +521,20 @@ impl Editor {
                 l.loupe_open() && l.loupe_develops().is_none() && !l.loupe_zoomable()
             });
         nothing.then_some("Offline, with no 1:1 preview to magnify")
+    }
+    /// The view's zoom, in screen pixels per image pixel, as the toolbar names the
+    /// magnifier's level by: Fit's until the photo's size is known.
+    fn magnifier_view(&self) -> f32 {
+        if self.view.zoom.on {
+            self.view.zoom.level
+        } else {
+            self.fit_level().unwrap_or(0.)
+        }
+    }
+    /// The level the toolbar names: the one the lens shows at the view's zoom.
+    #[cfg(test)]
+    fn toolbar_magnifier_level(&self) -> f32 {
+        self.view.magnifier.level(self.magnifier_view())
     }
     /// Shift+Z: shows or hides the magnifier, while it can be used.
     pub(in crate::app) fn toggle_magnifier(&mut self) {
@@ -512,8 +591,11 @@ impl Editor {
         let recipe = self.effective_recipe();
         let g = Geometry::new(&image, &recipe, 0);
         let size = [g.width, g.height];
-        let level = self.view.magnifier.level();
-        let Some(aim) = Aim::new(pos, rect, size, level, ui.ctx().pixels_per_point()) else {
+        let ppp = ui.ctx().pixels_per_point();
+        let view = view_scale(rect, size, ppp);
+        self.view.magnifier.read_wheel(ui, view);
+        let level = self.view.magnifier.level(view);
+        let Some(aim) = Aim::new(pos, rect, size, level, ppp) else {
             return;
         };
         // As a 100% region of the edit is rendered.
@@ -890,6 +972,104 @@ mod tests {
         assert_eq!([corner[0], corner[1]], [0, 0]);
         let far = region_around([5999., 3999.], 400., size);
         assert_eq!([far[0] + far[2], far[1] + far[3]], size);
+    }
+
+    /// The lens magnifies the view at least twice: at Fit it shows the level
+    /// chosen, near 100% 2× and at 150% 4×, and the level chosen is kept for
+    /// when the view zooms out again.
+    #[test]
+    fn the_lens_magnifies_the_view_at_least_twice() {
+        let magnifier = Magnifier::default();
+        assert_eq!(magnifier.level(0.2), 1.);
+        assert_eq!(magnifier.level(0.5), 1.);
+        assert_eq!(magnifier.level(0.6), 2.);
+        assert_eq!(magnifier.level(0.95), 2.);
+        assert_eq!(magnifier.level(1.), 2.);
+        assert_eq!(magnifier.level(1.5), 4.);
+        // Past what the top level can double, the top level.
+        assert_eq!(magnifier.level(8.), 4.);
+        let magnifier = Magnifier {
+            level: 2,
+            ..Default::default()
+        };
+        assert_eq!(magnifier.level(0.2), 4.);
+        assert_eq!(magnifier.level(1.), 4.);
+    }
+
+    /// A wheel notch steps from the level the lens shows, a part notch waits for
+    /// the rest of it, and down stops at the least level that magnifies the view
+    /// twice.
+    #[test]
+    fn the_wheel_steps_from_the_level_shown() {
+        let mut magnifier = Magnifier::default();
+        magnifier.scroll(0.5, 0.2);
+        assert_eq!(magnifier.level(0.2), 1.);
+        magnifier.scroll(0.5, 0.2);
+        assert_eq!(magnifier.level(0.2), 2.);
+        magnifier.scroll(1., 0.2);
+        magnifier.scroll(1., 0.2);
+        assert_eq!(magnifier.level(0.2), 4.);
+        magnifier.scroll(-1., 0.2);
+        assert_eq!(magnifier.level(0.2), 2.);
+        // Near 100% the lens shows 2× though 1× is chosen; up steps from 2×.
+        let mut magnifier = Magnifier::default();
+        magnifier.scroll(1., 0.95);
+        assert_eq!(magnifier.level(0.95), 4.);
+        magnifier.scroll(-1., 0.95);
+        magnifier.scroll(-1., 0.95);
+        assert_eq!(magnifier.level(0.95), 2.);
+        assert_eq!(magnifier.level(0.2), 2.);
+    }
+
+    /// Zoomed in, the wheel over the lens steps its level, from the least that
+    /// magnifies the view twice, and doesn't pan the photo under it.
+    #[test]
+    fn zoomed_in_the_wheel_over_the_lens_sets_its_level() {
+        let ctx = egui::Context::default();
+        let mut editor = developing(&ctx);
+        editor.view.zoom.on = true;
+        editor.view.zoom.level = 1.;
+        editor.toggle_magnifier();
+        let frame = |editor: &mut Editor, delta: f32| {
+            let mut events = vec![egui::Event::PointerMoved(Pos2::new(100., 100.))];
+            if delta != 0. {
+                events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0., delta),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(200.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    editor.viewport_ui(ui);
+                },
+            )
+            .textures_delta
+            .clear();
+        };
+        frame(&mut editor, 0.);
+        let pan = editor.view.zoom.pan;
+        assert_eq!(editor.toolbar_magnifier_level(), 2.);
+        for (delta, level) in [(1., 4.), (1., 4.), (-1., 2.), (-1., 2.)] {
+            frame(&mut editor, delta);
+            // The rest of a smooth scroll, which would pan.
+            frame(&mut editor, 0.);
+            frame(&mut editor, 0.);
+            assert_eq!(editor.view.magnifier.level(1.), level);
+            assert_eq!(editor.toolbar_magnifier_level(), level);
+            assert_eq!(editor.view.zoom.pan, pan);
+        }
+        // Off, the wheel pans as before.
+        editor.toggle_magnifier();
+        frame(&mut editor, -1.);
+        frame(&mut editor, 0.);
+        assert_ne!(editor.view.zoom.pan, pan);
     }
 }
 

@@ -1071,23 +1071,33 @@ fn shots_of_the_magnifier_control() {
     }
 }
 
-/// The magnifier's level menu open, for `RAWMAKASE_UI_SHOTS`
+/// The magnifier's level menu open, at Fit and zoomed to 100%, where the levels
+/// that wouldn't magnify the view twice are disabled, for `RAWMAKASE_UI_SHOTS`
 /// ([`crate::app::ui::shots`]).
 #[test]
 fn shots_of_the_magnifier_menu() {
-    crate::app::ui::shots::shot_clicking(
-        "develop-toolbar-magnifier-menu",
-        egui::vec2(1300., 220.),
-        &["Magnifier level"],
-        None,
-        |e, _| e.toggle_magnifier(),
-        |e, ctx| {
-            crate::app::ui::shots::panel(ctx, 1284., |ui| {
-                ui.set_height(204.);
-                e.toolbar(ui);
-            });
-        },
-    );
+    for (name, zoomed) in [
+        ("develop-toolbar-magnifier-menu", false),
+        ("develop-toolbar-magnifier-menu-zoomed", true),
+    ] {
+        crate::app::ui::shots::shot_clicking(
+            name,
+            egui::vec2(1300., 220.),
+            &["Magnifier level"],
+            None,
+            move |e, _| {
+                e.view.zoom.on = zoomed;
+                e.view.zoom.level = 1.;
+                e.toggle_magnifier();
+            },
+            |e, ctx| {
+                crate::app::ui::shots::panel(ctx, 1284., |ui| {
+                    ui.set_height(204.);
+                    e.toolbar(ui);
+                });
+            },
+        );
+    }
 }
 
 /// The hover tips of Before and its drop-down, labelled and as icons, for

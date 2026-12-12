@@ -104,10 +104,10 @@ fn the_loupes_lens_stays_off_its_minimap() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The wheel over the photo leaves the magnifier's level alone at Fit as it
-/// does zoomed in: only the toolbar's menu sets it.
+/// Zoomed in on a photo the Loupe draws itself, the wheel over the lens steps
+/// the magnifier's level, as at Fit.
 #[test]
-fn the_wheel_leaves_the_magnifier_level_alone() -> anyhow::Result<()> {
+fn zoomed_in_the_wheel_steps_the_loupes_magnifier() -> anyhow::Result<()> {
     let directory = tempfile::tempdir()?;
     let folder = directory.path().join("photos");
     std::fs::create_dir(&folder)?;
@@ -132,8 +132,9 @@ fn the_wheel_leaves_the_magnifier_level_alone() -> anyhow::Result<()> {
     e.set_library(library);
     e.core.module = Module::Library;
     e.toggle_magnifier();
-    assert!(!e.view.zoom.on);
-    let level = e.view.magnifier.level();
+    // Short of 50%, so 1× still magnifies the view twice.
+    e.view.zoom.on = true;
+    e.view.zoom.level = 0.4;
     let middle = egui::pos2(600., 400.);
     // Whether the lens was drawn in a frame with the pointer in the middle
     // and `events` after it.
@@ -162,7 +163,7 @@ fn the_wheel_leaves_the_magnifier_level_alone() -> anyhow::Result<()> {
         assert!(std::time::Instant::now() < deadline, "the lens shows");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    for delta in [1., 1., -1., -1., -1.] {
+    for (delta, level) in [(1., 1), (1., 2), (1., 2), (-1., 1), (-1., 0), (-1., 0)] {
         let wheel = egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Line,
             delta: egui::vec2(0., delta),
@@ -170,7 +171,7 @@ fn the_wheel_leaves_the_magnifier_level_alone() -> anyhow::Result<()> {
             modifiers: egui::Modifiers::NONE,
         };
         assert!(frame(&mut e, vec![wheel]));
-        assert_eq!(e.view.magnifier.level(), level);
+        assert_eq!(e.view.magnifier.level, level);
     }
     Ok(())
 }

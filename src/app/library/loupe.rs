@@ -526,7 +526,7 @@ impl<
         &mut self,
         ui: &mut egui::Ui,
         zoom: &mut Zoom,
-        magnifier: Option<&crate::app::view::magnifier::Magnifier>,
+        magnifier: Option<&mut crate::app::view::magnifier::Magnifier>,
         backdrop: Backdrop,
     ) -> Action {
         let palette = theme::palette(ui.ctx());
@@ -737,12 +737,18 @@ impl<
                 .zip(response.hover_pos())
                 .filter(|(at, p)| at.contains(*p) && rect.contains(*p))
         {
-            let level = magnifier.level();
             let size = regions
                 .full
                 .filter(|_| regions.photo == Some(photo.id))
                 .or(lib_ui.loupe.full.map(|(w, h)| [w, h]));
-            if let Some(size) = size
+            // The wheel over the lens sets its level, at any zoom: the Loupe pans
+            // by drag alone.
+            let level = size.map(|size| {
+                let view = crate::app::view::magnifier::view_scale(photo_at, size, ppp);
+                magnifier.read_wheel(ui, view);
+                magnifier.level(view)
+            });
+            if let Some((size, level)) = size.zip(level)
                 && let Some(aim) =
                     crate::app::view::magnifier::Aim::new(pos, photo_at, size, level, ppp)
             {
