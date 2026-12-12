@@ -3,8 +3,8 @@
 //! Develop or the Library's Loupe and shows what is under it at 100% or more, so
 //! focus and noise can be checked without zooming in and losing the framing. It
 //! works at any zoom; its level is in image pixels, not relative to the view's,
-//! but it always magnifies the view at least twice: zoomed in to 150%, a lens
-//! set to 1× shows 4×. Shift+Z or the toolbar shows or hides it. While it is
+//! but while its menu's Always Magnify is on, as it is by default, it magnifies
+//! the view at least twice: zoomed in to 150%, a lens set to 1× shows 4×. Shift+Z or the toolbar shows or hides it. While it is
 //! on, a small lens rides beside the pointer wherever the lens itself isn't
 //! shown, so turning it on away from the photo visibly does something. The
 //! toolbar's menu, or the wheel over the lens at any zoom, sets its level. It
@@ -24,9 +24,10 @@ use std::{path::PathBuf, sync::Arc};
 /// lens still magnify the view zoomed in to 400%, and on a small high-density
 /// display, where 4× of an image pixel is little to see.
 const LEVELS: [(f32, &str); 4] = [(1., "1×"), (2., "2×"), (4., "4×"), (8., "8×")];
-/// How many times the lens enlarges the view at least: a lens no larger than
-/// the photo beside it shows nothing new. Short of it, the lens shows the
-/// first level that reaches it, or the top level when none does.
+/// How many times the lens enlarges the view at least, while Always Magnify is
+/// on: a lens no larger than the photo beside it shows little new. Short
+/// of it, the lens shows the first level that reaches it, or the top level when
+/// none does.
 const LEAST_MAGNIFICATION: f32 = 2.;
 /// The toolbar's loupe control: its button, and its level menu naming the level
 /// or, short of room, a chevron alone.
@@ -42,28 +43,52 @@ const DIAMETER: f32 = 240.;
 const MARGIN: f32 = 1.6;
 
 /// Whether the magnifier is shown, and at what level.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::app) struct Magnifier {
     pub(in crate::app) on: bool,
     /// Index into [`LEVELS`]: the level chosen, which the lens shows where it
-    /// magnifies the view enough (see [`LEAST_MAGNIFICATION`]).
+    /// magnifies the view enough or `raise` is off.
     level: usize,
+    /// Always Magnify: whether the lens shows a higher level than the one
+    /// chosen where that one wouldn't magnify the view
+    /// [`LEAST_MAGNIFICATION`] times. On by default; off, the lens can show
+    /// the photo smaller than the view does, as Aperture's could.
+    raise: bool,
     /// Wheel notches scrolled towards the next level.
     wheel: f32,
     /// Turned on since the photo views last drew: the cue waits a frame, until
     /// they have shown whether the lens is out under the pointer.
     fresh: bool,
 }
+impl Default for Magnifier {
+    fn default() -> Self {
+        Self {
+            on: false,
+            level: 0,
+            raise: true,
+            wheel: 0.,
+            fresh: false,
+        }
+    }
+}
 impl Magnifier {
+    #[cfg(test)]
+    pub(in crate::app) fn set_raise(&mut self, raise: bool) {
+        self.raise = raise;
+    }
     /// The level the lens shows over a view drawn at `view` screen pixels per
     /// image pixel.
     pub(in crate::app) fn level(&self, view: f32) -> f32 {
         LEVELS[self.shown(view)].0
     }
     /// Index into [`LEVELS`] of the level the lens shows at `view`: the one
-    /// chosen, or the least that magnifies the view enough.
+    /// chosen, or while `raise` is on the least that magnifies the view enough.
     fn shown(&self, view: f32) -> usize {
-        self.level.max(least(view))
+        self.level.max(self.floor(view))
+    }
+    /// Index into [`LEVELS`] of the least level the lens shows at `view`.
+    fn floor(&self, view: f32) -> usize {
+        if self.raise { least(view) } else { 0 }
     }
     /// The wheel over the lens this frame steps the level it shows at `view`.
     pub(in crate::app) fn read_wheel(&mut self, ui: &egui::Ui, view: f32) {
@@ -77,7 +102,7 @@ impl Magnifier {
         }
     }
     /// A wheel scroll of `lines` notches at `view`: a whole notch either way steps
-    /// from the level shown, never below the least that magnifies the view enough.
+    /// from the level shown, never below the least it shows at `view`.
     fn scroll(&mut self, lines: f32, view: f32) {
         self.wheel += lines;
         let shown = self.shown(view);
@@ -85,7 +110,7 @@ impl Magnifier {
             self.level = (shown + 1).min(LEVELS.len() - 1);
             self.wheel = 0.;
         } else if self.wheel <= -1. {
-            self.level = shown.saturating_sub(1).max(least(view));
+            self.level = shown.saturating_sub(1).max(self.floor(view));
             self.wheel = 0.;
         }
     }
@@ -423,8 +448,10 @@ impl Editor {
         use crate::app::ui::design::Tone;
         use crate::app::ui::icons::{self, Icon};
         use crate::app::ui::widgets::{Joined, menu_item, named, toolbar_segment};
-        let least = least(self.magnifier_view());
-        let level = self.view.magnifier.level.max(least);
+        let chosen = self.view.magnifier.level;
+        let level = self.view.magnifier.shown(self.magnifier_view());
+        // Always Magnify shows a level above the one chosen, for this zoom only.
+        let raised = level != chosen;
         let blocked = self.magnifier_blocked();
         let usable = blocked.is_none();
         let why = blocked.unwrap_or_default();
@@ -453,13 +480,23 @@ impl Editor {
             let menu = toolbar_segment(ui, "", size, false, usable, 0, Joined::Right);
             let color = ink(&menu);
             let chevron = if wide {
-                ui.painter().text(
+                let label = ui.painter().text(
                     menu.rect.center() - Vec2::new(6., 0.),
                     egui::Align2::CENTER_CENTER,
                     LEVELS[level].1,
                     egui::FontId::proportional(text::LABEL),
                     color,
                 );
+                // A raised level is dotted underneath, as a value that is
+                // not the one set.
+                if raised && usable {
+                    let y = label.bottom() + 1.5;
+                    let mut x = label.left() + 1.;
+                    while x <= label.right() {
+                        ui.painter().circle_filled(Pos2::new(x, y), 0.75, color);
+                        x += 3.;
+                    }
+                }
                 Pos2::new(menu.rect.right() - 10., menu.rect.center().y)
             } else {
                 menu.rect.center()
@@ -471,14 +508,23 @@ impl Editor {
             });
             let menu = named(menu, "Magnifier level");
             if usable {
-                let menu = menu.on_hover_text(format!("Magnifier level: {}", LEVELS[level].1));
+                let tip = if raised {
+                    format!(
+                        "Magnifier level: {} (raised from {} by Always Magnify)",
+                        LEVELS[level].1, LEVELS[chosen].1
+                    )
+                } else {
+                    format!("Magnifier level: {}", LEVELS[level].1)
+                };
+                let menu = menu.on_hover_text(tip);
                 egui::Popup::menu(&menu).show(|ui| {
-                    // Room for the note under the levels; without it, as wide as
-                    // the levels need.
-                    crate::app::ui::widgets::menu_width(ui, if least > 0 { 156. } else { 0. });
+                    crate::app::ui::widgets::menu_width(ui, 0.);
                     ui.spacing_mut().item_spacing.y = 0.;
+                    // The level chosen is checked; the one Always Magnify shows in
+                    // its place says so.
                     for (i, (_, name)) in LEVELS.iter().enumerate() {
-                        if menu_item(ui, name, "", i >= least, i == level) {
+                        let auto = if raised && i == level { "Auto" } else { "" };
+                        if menu_item(ui, name, auto, true, i == chosen) {
                             self.view.magnifier.level = i;
                             if !self.view.magnifier.on {
                                 self.toggle_magnifier();
@@ -486,11 +532,11 @@ impl Editor {
                             ui.close();
                         }
                     }
-                    if least > 0 {
-                        crate::app::ui::widgets::menu_note(
-                            ui,
-                            &format!("{} or more at this zoom", LEVELS[least].1),
-                        );
+                    crate::app::ui::widgets::menu_separator(ui);
+                    // Stays open, so the levels above show what it changes.
+                    let raise = self.view.magnifier.raise;
+                    if menu_item(ui, "Always Magnify", "", true, raise) {
+                        self.view.magnifier.raise = !raise;
                     }
                 });
             } else {
@@ -1024,6 +1070,24 @@ mod tests {
         magnifier.scroll(-1., 0.95);
         assert_eq!(magnifier.level(0.95), 2.);
         assert_eq!(magnifier.level(0.2), 2.);
+    }
+
+    /// With Always Magnify off, the lens shows the level chosen at any zoom, smaller
+    /// than the view or not, and the wheel steps down to 1×.
+    #[test]
+    fn without_always_magnify_the_lens_shows_the_level_chosen() {
+        let mut magnifier = Magnifier {
+            raise: false,
+            ..Default::default()
+        };
+        assert_eq!(magnifier.level(1.5), 1.);
+        magnifier.scroll(1., 1.5);
+        assert_eq!(magnifier.level(1.5), 2.);
+        magnifier.scroll(-1., 1.5);
+        magnifier.scroll(-1., 1.5);
+        assert_eq!(magnifier.level(1.5), 1.);
+        magnifier.raise = true;
+        assert_eq!(magnifier.level(1.5), 4.);
     }
 
     /// Zoomed in, the wheel over the lens steps its level, from the least that

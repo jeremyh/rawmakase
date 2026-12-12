@@ -1042,21 +1042,24 @@ fn shots_of_the_develop_toolbar_views() {
 }
 
 /// The magnifier's split button, joined as Before's is: off and on, wide with
-/// its level and narrow with the chevron alone, for `RAWMAKASE_UI_SHOTS`
-/// ([`crate::app::ui::shots`]).
+/// its level and narrow with the chevron alone, and at 100% with the level
+/// Always Magnify shows dotted, for `RAWMAKASE_UI_SHOTS` ([`crate::app::ui::shots`]).
 #[test]
 fn shots_of_the_magnifier_control() {
     use crate::app::develop::before_after::Axis;
-    for (name, width, on) in [
-        ("develop-toolbar-magnifier-off", 1300., false),
-        ("develop-toolbar-magnifier-on", 1300., true),
-        ("develop-toolbar-magnifier-narrow", 460., true),
+    for (name, width, on, zoomed) in [
+        ("develop-toolbar-magnifier-off", 1300., false, false),
+        ("develop-toolbar-magnifier-on", 1300., true, false),
+        ("develop-toolbar-magnifier-narrow", 460., true, false),
+        ("develop-toolbar-magnifier-raised", 1300., true, true),
     ] {
         crate::app::ui::shots::shot(
             name,
             egui::vec2(width, 64.),
             move |e, _| {
                 e.set_compare(Compare::Split(Axis::LeftRight));
+                e.view.zoom.on = zoomed;
+                e.view.zoom.level = 1.;
                 if on {
                     e.toggle_magnifier();
                 }
@@ -1071,14 +1074,15 @@ fn shots_of_the_magnifier_control() {
     }
 }
 
-/// The magnifier's level menu open, at Fit and zoomed to 100%, where the levels
-/// that wouldn't magnify the view twice are disabled, for `RAWMAKASE_UI_SHOTS`
-/// ([`crate::app::ui::shots`]).
+/// The magnifier's level menu open, at Fit and zoomed to 100%, where Always Magnify
+/// shows 2× for the 1× chosen, and with Always Magnify off, for
+/// `RAWMAKASE_UI_SHOTS` ([`crate::app::ui::shots`]).
 #[test]
 fn shots_of_the_magnifier_menu() {
-    for (name, zoomed) in [
-        ("develop-toolbar-magnifier-menu", false),
-        ("develop-toolbar-magnifier-menu-zoomed", true),
+    for (name, zoomed, raise) in [
+        ("develop-toolbar-magnifier-menu", false, true),
+        ("develop-toolbar-magnifier-menu-zoomed", true, true),
+        ("develop-toolbar-magnifier-menu-zoomed-exact", true, false),
     ] {
         crate::app::ui::shots::shot_clicking(
             name,
@@ -1088,6 +1092,7 @@ fn shots_of_the_magnifier_menu() {
             move |e, _| {
                 e.view.zoom.on = zoomed;
                 e.view.zoom.level = 1.;
+                e.view.magnifier.set_raise(raise);
                 e.toggle_magnifier();
             },
             |e, ctx| {
