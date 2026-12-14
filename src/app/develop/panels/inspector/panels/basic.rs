@@ -82,7 +82,8 @@ pub(in crate::app::develop::panels::inspector) fn show(
     // A JPEG, TIFF or PNG: its Embedded profile, and relative white balance.
     let rendered = metadata.is_some_and(|m| m.is_rendered());
     let mut actions = Vec::new();
-    if adjustment_section(ui, step, "Basic", |ui, step| {
+    let edited = basic_is_edited(r, metadata);
+    if adjustment_section(ui, step, "Basic", edited, |ui, step| {
         // Lightroom's Treatment and HDR, as two toggles right after the Profile
         // caption's word, where the eye starts: like a profile, each sets how
         // the whole photo is rendered, a choice to begin with rather than a
@@ -601,32 +602,45 @@ pub(in crate::app::develop::panels::inspector) fn show(
                 actions.push(Action::Auto(AutoKind::Slider(slider)));
             }
         }
-    }) {
-        r.wb = [1.; 3];
-        r.tint = 0.;
-        if let Some(m) = metadata {
-            r.reset_white_balance(m);
-        }
-        r.effects.monochrome = false;
-        // A black & white profile (Adobe Monochrome, which Black & White chooses) would
-        // keep the photo black and white: Color leaves it for the photo's default, as
-        // the Treatment switch does.
-        if crate::model::recipe::is_monochrome(r.profile.as_deref()) {
-            actions.push(Action::Treatment(Treatment::Color));
-        }
-        r.effects.texture = 0.;
-        r.effects.clarity = 0.;
-        r.effects.dehaze = 0.;
-        r.vibrance = 0.;
-        r.saturation = 0.;
-        r.exposure = Recipe::default().exposure;
-        r.contrast = 0.;
-        r.highlights = 0.;
-        r.shadows = 0.;
-        r.whites = 0.;
-        r.blacks = 0.;
+    }) && reset_basic(r, metadata)
+    {
+        actions.push(Action::Treatment(Treatment::Color));
     }
     actions
+}
+
+/// Resets the Basic panel's settings on `r` to the photo's defaults. Returns
+/// whether the photo also needs its Treatment switched back to Color (because
+/// it currently uses a monochrome profile).
+fn reset_basic(r: &mut Recipe, metadata: Option<&Metadata>) -> bool {
+    r.wb = [1.; 3];
+    r.tint = 0.;
+    if let Some(m) = metadata {
+        r.reset_white_balance(m);
+    }
+    r.effects.monochrome = false;
+    // A black & white profile (Adobe Monochrome, which Black & White chooses) would
+    // keep the photo black and white: Color leaves it for the photo's default, as
+    // the Treatment switch does.
+    let switch_to_color = crate::model::recipe::is_monochrome(r.profile.as_deref());
+    r.effects.texture = 0.;
+    r.effects.clarity = 0.;
+    r.effects.dehaze = 0.;
+    r.vibrance = 0.;
+    r.saturation = 0.;
+    r.exposure = Recipe::default().exposure;
+    r.contrast = 0.;
+    r.highlights = 0.;
+    r.shadows = 0.;
+    r.whites = 0.;
+    r.blacks = 0.;
+    switch_to_color
+}
+
+/// Whether clicking Reset Basic would change any Basic setting on `r`.
+fn basic_is_edited(r: &Recipe, metadata: Option<&Metadata>) -> bool {
+    let mut reset = r.clone();
+    reset_basic(&mut reset, metadata) || reset != *r
 }
 
 /// What High Dynamic Range shows once the edit's HDR switch beside Treatment

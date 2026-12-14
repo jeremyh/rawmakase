@@ -143,14 +143,25 @@ pub(in crate::app) fn toolbar_segment(
     }
 }
 /// A resettable Develop panel; returns whether reset was clicked. A click names
-/// its History step in `step`, before the contents are drawn with it.
+/// its History step in `step`, before the contents are drawn with it. Its reset
+/// button is active only while `edited` is true.
 pub(in crate::app) fn adjustment_section(
     ui: &mut egui::Ui,
     step: &mut StepName,
     title: &str,
+    edited: bool,
     contents: impl FnOnce(&mut egui::Ui, &mut StepName),
 ) -> bool {
-    section_header(ui, title, HeaderButton::Reset, None, true, step, contents).clicked()
+    section_header(
+        ui,
+        title,
+        HeaderButton::Reset(edited),
+        None,
+        true,
+        step,
+        contents,
+    )
+    .clicked()
 }
 /// As [`adjustment_section`], starting collapsed until the user expands it (stored in
 /// [`expanded_sections_id`]).
@@ -158,9 +169,19 @@ pub(in crate::app) fn collapsed_adjustment_section(
     ui: &mut egui::Ui,
     step: &mut StepName,
     title: &str,
+    edited: bool,
     contents: impl FnOnce(&mut egui::Ui, &mut StepName),
 ) -> bool {
-    section_header(ui, title, HeaderButton::Reset, None, false, step, contents).clicked()
+    section_header(
+        ui,
+        title,
+        HeaderButton::Reset(edited),
+        None,
+        false,
+        step,
+        contents,
+    )
+    .clicked()
 }
 /// Seeds egui's section open/collapsed/solo widget cache from session state.
 pub(in crate::app) fn seed_sections(
@@ -247,8 +268,8 @@ pub(in crate::app) fn section(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum HeaderButton {
     None,
-    /// Resets the panel (and names the History step).
-    Reset,
+    /// Resets the panel (and names the History step); active while `edited`.
+    Reset(bool),
     /// Adds an item, as the Snapshots panel's +; says what it adds.
     Add(&'static str),
 }
@@ -271,7 +292,10 @@ pub(in crate::app) fn section_with_button(
     button: HeaderButton,
     contents: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
-    debug_assert!(button != HeaderButton::Reset, "Reset names a step");
+    debug_assert!(
+        !matches!(button, HeaderButton::Reset(_)),
+        "Reset names a step"
+    );
     // Without Reset the header names no step.
     let mut unnamed = StepName::default();
     section_header(ui, title, button, None, true, &mut unnamed, |ui, _| {
@@ -279,8 +303,8 @@ pub(in crate::app) fn section_with_button(
     })
 }
 /// A resettable Develop panel with Lightroom's on/off switch in its header, over
-/// the photo's `Enable*` setting, and a dot after its title while it is
-/// `edited`; returns whether reset was clicked.
+/// the photo's `Enable*` setting; its reset button is active while `edited` is
+/// true. Returns whether reset was clicked.
 pub(in crate::app) fn switched_section(
     ui: &mut egui::Ui,
     step: &mut StepName,
@@ -292,8 +316,8 @@ pub(in crate::app) fn switched_section(
     section_header(
         ui,
         title,
-        HeaderButton::Reset,
-        Some((switch, edited)),
+        HeaderButton::Reset(edited),
+        Some(switch),
         true,
         step,
         contents,
@@ -502,8 +526,7 @@ fn section_header(
     ui: &mut egui::Ui,
     title: &str,
     button: HeaderButton,
-    // The panel's switch, and whether the panel is edited.
-    switch: Option<(&mut PanelState, bool)>,
+    switch: Option<&mut PanelState>,
     default_open: bool,
     step: &mut StepName,
     contents: impl FnOnce(&mut egui::Ui, &mut StepName),
@@ -615,26 +638,40 @@ fn section_header(
         ui.interact(c, id.with("chevron"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
     });
+    let button_active = match button {
+        HeaderButton::Reset(edited) => edited,
+        HeaderButton::Add(_) => true,
+        HeaderButton::None => false,
+    };
     let reset = ui.interact(
         reset_rect,
         id.with("reset"),
-        if resettable {
+        if button_active {
             Sense::click()
         } else {
             Sense::hover()
         },
     );
     let reset = match button {
-        HeaderButton::Reset => named(reset, &format!("Reset {title}"))
-            .on_hover_text(format!("Reset {title}"))
-            .on_hover_cursor(egui::CursorIcon::PointingHand),
+        HeaderButton::Reset(_) => {
+            let label = format!("Reset {title}");
+            reset.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, button_active, label.clone())
+            });
+            if button_active {
+                reset
+                    .on_hover_text(label)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+            } else {
+                reset
+            }
+        }
         HeaderButton::Add(what) => named(reset, what)
             .on_hover_text(what)
             .on_hover_cursor(egui::CursorIcon::PointingHand),
         HeaderButton::None => reset,
     };
-    let enabled = switch.as_ref().is_none_or(|(s, _)| **s == PanelState::On);
-    let edited = switch.as_ref().is_some_and(|(_, edited)| *edited);
+    let enabled = switch.as_ref().is_none_or(|s| **s == PanelState::On);
     let hovered = toggle.hovered() || chevron.as_ref().is_some_and(|c| c.hovered());
     // A header fills, faintly, only while hovered. Outside the catalog's
     // sidebar its chevron always shows on the right; in the sidebar only while
@@ -673,12 +710,6 @@ fn section_header(
         galley.size(),
     );
     ui.painter().galley(title_rect.min, galley, title_color);
-    // A panel whose settings differ from the photo's defaults says so while it
-    // is folded too, so folding it hides nothing.
-    if edited {
-        let dot = Pos2::new(title_rect.right() + space::S + 3., rect.center().y);
-        ui.painter().circle_filled(dot, 3., palette.accent());
-    }
     if !sidebar || hovered || !open {
         let chevron = if open {
             Icon::ChevronDown
@@ -706,20 +737,35 @@ fn section_header(
     if resettable {
         let popup_open =
             egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&reset));
-        let lit = reset.hovered() || popup_open;
+        let lit = button_active && (reset.hovered() || popup_open);
         if lit && matches!(button, HeaderButton::Add(_)) {
             ui.painter()
                 .rect_filled(reset_rect, radius::CONTROL, palette.tone(Tone::RAISED));
         }
-        let color = palette.tone(if lit { Tone::STRONG } else { Tone::SECONDARY });
+        // Reset carries the panel's edited state: dimmed when there is nothing
+        // to revert, and crisp once the panel differs from the photo's defaults
+        // (visible even while the panel is folded).
+        let tone = match button {
+            HeaderButton::Reset(false) => Tone::OUTLINE_STRONG,
+            HeaderButton::Reset(true) if lit => Tone::BRIGHT,
+            HeaderButton::Reset(true) => Tone::SOFT,
+            _ if lit => Tone::STRONG,
+            _ => Tone::SECONDARY,
+        };
         let icon = if matches!(button, HeaderButton::Add(_)) {
             Icon::Add
         } else {
             Icon::Reset
         };
-        icons::paint_at(ui.painter(), icon, reset_rect.center(), 12., color);
+        icons::paint_at(
+            ui.painter(),
+            icon,
+            reset_rect.center(),
+            12.,
+            palette.tone(tone),
+        );
     }
-    if let Some((state, _)) = switch {
+    if let Some(state) = switch {
         let response = ui
             .interact(switch_rect, id.with("switch"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -760,7 +806,7 @@ fn section_header(
             close_others(ui, group, key);
         }
     }
-    if button == HeaderButton::Reset && reset.clicked() {
+    if matches!(button, HeaderButton::Reset(true)) && reset.clicked() {
         step.name(format!("Reset {title}"), String::new());
     }
     if open {

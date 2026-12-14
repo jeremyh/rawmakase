@@ -9,7 +9,7 @@ use crate::app::develop::state::{Tool, ViewState};
 use crate::app::develop::step_name::StepName;
 use crate::app::develop::tools::targeted_tool::CurveGrab;
 use crate::app::develop::tools::targeted_tool::target_button;
-use crate::app::ui::design::{role, space};
+use crate::app::ui::design::space;
 use crate::app::ui::widgets::PhotoMarks;
 use crate::app::ui::widgets::{
     CURVE_CHANNEL_NAMES, CURVE_TARGETS_WIDTH, CurveMenu, CurveMenuChoice, CurveTarget,
@@ -54,8 +54,8 @@ pub(in crate::app::develop::panels::inspector) fn show(
         &mut switch.state,
         switch.edited,
         |ui, step| {
-            // One toolbar: the targeted tool just before which curve to edit, then
-            // the chosen curve's name where the row has room.
+            // One toolbar: which curve to edit centred over the graph, with
+            // the targeted adjustment tool at the right margin.
             let parametric_edited = r.effects.parametric.iter().any(|v| *v != 0.);
             let [rgb, red, green, blue] = point_curves(r).map(|c| *c != ToneCurve::default());
             let selected = if view.parametric_curve {
@@ -70,21 +70,27 @@ pub(in crate::app::develop::panels::inspector) fn show(
             // The dots' middle line, not the row's, which also holds the marks.
             let middle = row.top() + TRACK_INSET + TRACK_TARGET.x / 2.;
             const BUTTON: f32 = 22.;
-            // The targets centred over the graph, as the Color Mixer's and Color
-            // Grading's are over what they choose. Where the panel is narrow they
-            // move right to leave the tool room on the column's left edge.
-            let picker_left =
-                (row.center().x - CURVE_TARGETS_WIDTH / 2.).max(row.left() + BUTTON + space::S);
-            // The tool first, as in Lightroom, right against the targets so the
-            // centred group reads as one, but outside the track so it isn't read
-            // as one of the targets.
+            // The targeted adjustment tool sits at the right margin, matching
+            // the other pointer tools (White Balance dropper, Color Mixer's
+            // targeted tool).
             let button = egui::Rect::from_center_size(
-                egui::pos2(picker_left - space::S - BUTTON / 2., middle),
+                egui::pos2(row.right() - BUTTON / 2., middle),
                 Vec2::splat(BUTTON),
             );
+            // The targets centred over the graph, as Color Mixer's and Color
+            // Grading's are over what they choose. Where the panel is narrow
+            // they shift left to leave the tool room on the right edge.
+            let picker_left = (row.center().x - CURVE_TARGETS_WIDTH / 2.)
+                .min(button.left() - space::S - CURVE_TARGETS_WIDTH)
+                .max(row.left());
             let picker_rect = egui::Rect::from_min_size(
                 egui::pos2(picker_left, row.top()),
-                Vec2::new(CURVE_TARGETS_WIDTH, row.height()),
+                Vec2::new(
+                    CURVE_TARGETS_WIDTH
+                        .min(button.left() - space::S - picker_left)
+                        .max(0.),
+                    row.height(),
+                ),
             );
             let picker = ui.scope_builder(
                 egui::UiBuilder::new()
@@ -95,10 +101,6 @@ pub(in crate::app::develop::panels::inspector) fn show(
                     curve_targets(ui, selected, [parametric_edited, rgb, red, green, blue])
                 },
             );
-            let shown = match picker.inner.unwrap_or(selected) {
-                CurveTarget::Parametric => "Parametric",
-                CurveTarget::Point(c) => CURVE_CHANNEL_NAMES[c],
-            };
             match picker.inner {
                 Some(CurveTarget::Parametric) => view.parametric_curve = true,
                 Some(CurveTarget::Point(channel)) => {
@@ -106,22 +108,6 @@ pub(in crate::app::develop::panels::inspector) fn show(
                     view.selected_curve = channel;
                 }
                 None => {}
-            }
-            // The chosen curve's name, where the row has room for it.
-            let name_left = picker_rect.right() + space::M;
-            let name_right = row.right();
-            let palette = crate::app::ui::theme::palette(ui.ctx());
-            let galley = ui.painter().layout_no_wrap(
-                shown.to_string(),
-                role::CONTROL_LABEL.font(),
-                palette.tone(role::CONTROL_LABEL.tone),
-            );
-            if name_left + galley.size().x <= name_right {
-                ui.painter().galley(
-                    egui::pos2(name_left, middle - galley.size().y / 2.),
-                    galley,
-                    palette.tone(role::CONTROL_LABEL.tone),
-                );
             }
             let tip = if view.parametric_curve {
                 format!(

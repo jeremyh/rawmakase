@@ -3142,11 +3142,13 @@ fn shots_of_the_edit_panel() {
     }
 }
 
-/// A panel whose settings differ from the photo's raw defaults has a dot after
-/// its title, and only that panel: a raw photo's default sharpening is no edit.
+/// A panel's Reset button is active only while its settings differ from the
+/// photo's raw defaults (a raw photo's default sharpening is no edit), and no
+/// accent dot is drawn after the panel title.
 #[test]
-fn an_edited_panel_has_a_dot_after_its_title() {
+fn an_edited_panel_activates_its_reset_button() {
     let ctx = egui::Context::default();
+    ctx.enable_accesskit();
     let mut e = Editor::with_context(&ctx, None, Default::default(), None);
     e.core.document.opened_at("/photos/Portrait.ARW".into());
     e.core.document.metadata = Some(Metadata {
@@ -3158,7 +3160,7 @@ fn an_edited_panel_has_a_dot_after_its_title() {
         ..Default::default()
     });
     e.refresh_photo_defaults();
-    let dots = |editor: &mut Editor| -> Vec<Pos2> {
+    let inspect = |editor: &mut Editor| -> (Vec<String>, usize) {
         let accent = crate::app::ui::theme::palette(&ctx).accent();
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -3176,21 +3178,39 @@ fn an_edited_panel_has_a_dot_after_its_title() {
             },
         );
         output.textures_delta.clear();
-        output
+        let dots = output
             .shapes
             .iter()
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Circle(c) if c.radius == 3. && c.fill == accent => Some(c.center),
-                _ => None,
+            .filter(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 3. && c.fill == accent))
+            .count();
+        let mut enabled_resets: Vec<String> = output
+            .platform_output
+            .accesskit_update
+            .expect("AccessKit enabled")
+            .nodes
+            .into_iter()
+            .filter_map(|(_, node)| {
+                let label = node.label()?;
+                (label.starts_with("Reset ") && !node.is_disabled()).then(|| label.to_string())
             })
-            .collect()
+            .collect();
+        enabled_resets.sort();
+        (enabled_resets, dots)
     };
-    assert_eq!(dots(&mut e), vec![]);
+    assert_eq!(inspect(&mut e), (vec![], 0));
     e.core
         .document
         .edit
         .change(None, |r| r.sharpening = (r.sharpening + 0.2).min(1.5));
-    assert_eq!(dots(&mut e).len(), 1);
+    assert_eq!(inspect(&mut e), (vec!["Reset Detail".to_string()], 0));
+    e.core.document.edit.change(None, |r| r.exposure = 0.5);
+    assert_eq!(
+        inspect(&mut e),
+        (
+            vec!["Reset Basic".to_string(), "Reset Detail".to_string()],
+            0
+        )
+    );
 }
 
 /// Black & White and HDR are toggles on the Profile caption's line, above its

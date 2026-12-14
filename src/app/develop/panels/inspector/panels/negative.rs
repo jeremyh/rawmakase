@@ -64,7 +64,8 @@ pub(in crate::app::develop::panels::inspector) fn show(
     palette: &theme::Palette,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
-    if collapsed_adjustment_section(ui, step, "Negative", |ui, step| {
+    let edited = r.negative.is_some();
+    if collapsed_adjustment_section(ui, step, "Negative", edited, |ui, step| {
         ui.add_space(space::XS);
         let shown = Film::of(r);
         let mut film = shown;

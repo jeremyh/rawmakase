@@ -698,7 +698,7 @@ fn default_collapsed_section_works_with_solo_mode_without_polluting_collapsed() 
             headers.borrow_mut().clear();
             headers.borrow_mut().push(ui.cursor().top() + 8. + 14.);
             let mut step = StepName::default();
-            crate::app::ui::widgets::adjustment_section(ui, &mut step, "Basic", |ui, _| {
+            crate::app::ui::widgets::adjustment_section(ui, &mut step, "Basic", false, |ui, _| {
                 ui.label("basic-body");
             });
             headers.borrow_mut().push(ui.cursor().top() + 8. + 14.);
@@ -706,6 +706,7 @@ fn default_collapsed_section_works_with_solo_mode_without_polluting_collapsed() 
                 ui,
                 &mut step,
                 "Negative",
+                false,
                 |ui, _| {
                     ui.label("negative-body");
                 },
