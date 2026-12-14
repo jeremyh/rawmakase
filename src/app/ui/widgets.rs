@@ -1,5 +1,5 @@
 use crate::app::develop::step_name::StepName;
-use crate::app::ui::design::{self, Tone, button, inset, radius, size, space, text};
+use crate::app::ui::design::{self, Tone, button, inset, radius, role, size, space, text};
 use crate::app::ui::icons::{self, Icon};
 use crate::app::ui::theme;
 use crate::develop::effects::EffectsRendering;
@@ -279,19 +279,21 @@ pub(in crate::app) fn section_with_button(
     })
 }
 /// A resettable Develop panel with Lightroom's on/off switch in its header, over
-/// the photo's `Enable*` setting; returns whether reset was clicked.
+/// the photo's `Enable*` setting, and a dot after its title while it is
+/// `edited`; returns whether reset was clicked.
 pub(in crate::app) fn switched_section(
     ui: &mut egui::Ui,
     step: &mut StepName,
     title: &str,
     switch: &mut PanelState,
+    edited: bool,
     contents: impl FnOnce(&mut egui::Ui, &mut StepName),
 ) -> bool {
     section_header(
         ui,
         title,
         HeaderButton::Reset,
-        Some(switch),
+        Some((switch, edited)),
         true,
         step,
         contents,
@@ -411,6 +413,17 @@ pub(in crate::app) fn section_is_open(ui: &egui::Ui, key: &str) -> bool {
 pub(in crate::app) fn set_section_open(ui: &egui::Ui, key: &str, open: bool) {
     set_open(ui, key, open);
 }
+fn section_content_top_id() -> egui::Id {
+    egui::Id::new("section-content-top")
+}
+/// Whether nothing has been laid out yet in the open section being drawn, so
+/// a caption there sits under the section's title, which already parts it
+/// from what is above.
+pub(in crate::app) fn at_section_start(ui: &egui::Ui) -> bool {
+    ui.ctx()
+        .data(|d| d.get_temp::<f32>(section_content_top_id()))
+        .is_some_and(|top| (ui.cursor().top() - top).abs() < 0.5)
+}
 /// Whether the UI is currently inside a [`SectionSide`].
 pub(in crate::app) fn in_section_side(ui: &egui::Ui) -> bool {
     current_group(ui).is_some()
@@ -489,7 +502,8 @@ fn section_header(
     ui: &mut egui::Ui,
     title: &str,
     button: HeaderButton,
-    switch: Option<&mut PanelState>,
+    // The panel's switch, and whether the panel is edited.
+    switch: Option<(&mut PanelState, bool)>,
     default_open: bool,
     step: &mut StepName,
     contents: impl FnOnce(&mut egui::Ui, &mut StepName),
@@ -537,8 +551,34 @@ fn section_header(
     } else {
         inset::SECTION_CONTENT
     };
-    // Space parts the panels; the catalog's sidebar lists sources closer.
-    ui.add_space(if sidebar { space::M } else { inset::SECTION });
+    // A panel is a plain title parted from the one above by a hairline, not a
+    // filled band, so its title is the panel's strongest mark and its groups'
+    // captions read under it. The catalog's sidebar lists sources under quiet
+    // captions instead.
+    if !sidebar {
+        let pass = ui.ctx().cumulative_pass_nr();
+        let rule_id = egui::Id::new("quiet-section-rule").with(group);
+        // The first panel in a pass needs no rule: it sits at the top of its
+        // panel.
+        let first = ui.ctx().data_mut(|d| {
+            let last = d.get_temp::<u64>(rule_id);
+            d.insert_temp(rule_id, pass);
+            last != Some(pass)
+        });
+        ui.add_space(space::XS);
+        if !first {
+            let (line, _) = ui
+                .allocate_exact_size(Vec2::new(ui.available_width(), space::HAIR), Sense::hover());
+            ui.painter().hline(
+                (line.left() + content_inset)..=(line.right() - content_inset),
+                line.center().y,
+                Stroke::new(space::HAIR, palette.tone(Tone::OUTLINE)),
+            );
+            ui.add_space(space::XS);
+        }
+    } else {
+        ui.add_space(space::M);
+    }
     let (rect, _) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), size::HEADER),
         Sense::hover(),
@@ -593,17 +633,14 @@ fn section_header(
             .on_hover_cursor(egui::CursorIcon::PointingHand),
         HeaderButton::None => reset,
     };
-    let enabled = switch.as_deref().is_none_or(|s| *s == PanelState::On);
+    let enabled = switch.as_ref().is_none_or(|(s, _)| **s == PanelState::On);
+    let edited = switch.as_ref().is_some_and(|(_, edited)| *edited);
     let hovered = toggle.hovered() || chevron.as_ref().is_some_and(|c| c.hovered());
-    // Every panel's header is a quiet caption with its chevron on the right.
-    // In the catalog's sidebar both show only while hovered (the chevron also
-    // while folded); elsewhere the header is a band with its chevron always.
-    if !sidebar || hovered {
-        let fill = match (sidebar, hovered) {
-            (true, _) => Tone::CARD,
-            (false, true) => Tone::RAISED,
-            (false, false) => Tone::FIELD,
-        };
+    // A header fills, faintly, only while hovered. Outside the catalog's
+    // sidebar its chevron always shows on the right; in the sidebar only while
+    // hovered or folded.
+    if hovered {
+        let fill = if sidebar { Tone::CARD } else { Tone::FIELD };
         ui.painter()
             .rect_filled(rect, radius::CONTROL, palette.tone(fill));
     }
@@ -611,19 +648,37 @@ fn section_header(
     // contents' labels. In a narrow panel a long title ends in an ellipsis
     // short of the header's buttons rather than running under them.
     let title_left = rect.left() + if sidebar { 10. } else { content_inset };
-    let title_color = palette.tone(if enabled { Tone::TEXT } else { Tone::DISABLED });
+    // A panel's title is the strongest text in it, above the captions of its
+    // groups (Tone, Presence), so a scrolling panel reads by panel. The
+    // catalog's sidebar lists sources under a quiet caption instead.
+    let (title_text, title_size, title_tone) = if sidebar {
+        (title.to_uppercase(), text::SMALL, Tone::TEXT)
+    } else {
+        (
+            title.to_string(),
+            role::PANEL_TITLE.size,
+            role::PANEL_TITLE.tone,
+        )
+    };
+    let title_color = palette.tone(if enabled { title_tone } else { Tone::DISABLED });
     let mut job = egui::text::LayoutJob::single_section(
-        title.to_uppercase(),
-        egui::TextFormat::simple(egui::FontId::proportional(text::SMALL), title_color),
+        title_text,
+        egui::TextFormat::simple(egui::FontId::proportional(title_size), title_color),
     );
     job.wrap =
         egui::text::TextWrapping::truncate_at_width((toggle_right - space::S - title_left).max(0.));
     let galley = ui.painter().layout_job(job);
-    ui.painter().galley(
+    let title_rect = Rect::from_min_size(
         Pos2::new(title_left, rect.center().y - galley.size().y / 2.),
-        galley,
-        title_color,
+        galley.size(),
     );
+    ui.painter().galley(title_rect.min, galley, title_color);
+    // A panel whose settings differ from the photo's defaults says so while it
+    // is folded too, so folding it hides nothing.
+    if edited {
+        let dot = Pos2::new(title_rect.right() + space::S + 3., rect.center().y);
+        ui.painter().circle_filled(dot, 3., palette.accent());
+    }
     if !sidebar || hovered || !open {
         let chevron = if open {
             Icon::ChevronDown
@@ -664,7 +719,7 @@ fn section_header(
         };
         icons::paint_at(ui.painter(), icon, reset_rect.center(), 12., color);
     }
-    if let Some(state) = switch {
+    if let Some((state, _)) = switch {
         let response = ui
             .interact(switch_rect, id.with("switch"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -725,7 +780,12 @@ fn section_header(
                     top: space::M as i8,
                     bottom: space::L as i8,
                 })
-                .show(ui, |ui| contents(ui, step));
+                .show(ui, |ui| {
+                    let top = ui.cursor().top();
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(section_content_top_id(), top));
+                    contents(ui, step)
+                });
         });
     }
     reset
@@ -922,40 +982,227 @@ fn curve_color(palette: &theme::Palette, channel: usize) -> Color32 {
         _ => palette.tone(Tone::BRIGHT),
     }
 }
-/// The width of [`curve_channels`]: four 22 pt dots.
-pub(in crate::app) const CURVE_CHANNELS_WIDTH: f32 = 4. * 22.;
-/// The point curve's channel picker: a dot in each channel's color, RGB's
-/// white, the selected one ringed. Returns whether the channel changed.
-pub(in crate::app) fn curve_channels(ui: &mut egui::Ui, channel: &mut usize) -> bool {
+/// The size of one of a [`target_track`]'s cells: the glyph, its selection
+/// ring and, under them, the mark of an edited target.
+pub(in crate::app) const TRACK_TARGET: Vec2 = Vec2::new(22., 26.);
+/// The space between a [`target_track`]'s track and its cells.
+pub(in crate::app) const TRACK_INSET: f32 = 3.;
+/// The width of a [`target_track`] of `cells` targets.
+pub(in crate::app) const fn target_track_width(cells: usize) -> f32 {
+    cells as f32 * TRACK_TARGET.x + 2. * TRACK_INSET
+}
+/// The height of a [`target_track`].
+pub(in crate::app) const TRACK_HEIGHT: f32 = TRACK_TARGET.y + 2. * TRACK_INSET;
+/// The width of [`curve_targets`]: five cells in their track.
+pub(in crate::app) const CURVE_TARGETS_WIDTH: f32 = target_track_width(5);
+/// One cell of a [`target_track`].
+pub(in crate::app) struct TrackTarget<'a, T> {
+    pub(in crate::app) value: T,
+    /// Its name, for screen readers and tests.
+    pub(in crate::app) name: &'a str,
+    /// Its tooltip; " · edited" follows it when `edited`.
+    pub(in crate::app) hover: &'a str,
+    /// Whether what it picks changes the photo, marked under its glyph.
+    pub(in crate::app) edited: bool,
+}
+/// A row of targets that picks what the controls under it edit, as the Tone
+/// Curve's curves and Color Grading's wheels: glyphs on one faint track, the
+/// selected one ringed, and a small mark under each target that is edited,
+/// since only one shows at a time. It starts at the cursor, and its cells
+/// narrow where the row is too short for them at full width. `paint` draws a
+/// target's glyph at a point, at a strength from 0.45 (at rest) to 1
+/// (selected); `ring` is its selection ring's color. Returns the target chosen
+/// this frame.
+pub(in crate::app) fn target_track<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    targets: &[TrackTarget<'_, T>],
+    selected: T,
+    paint: impl Fn(&egui::Painter, T, Pos2, f32),
+    ring: impl Fn(T) -> Color32,
+) -> Option<T> {
     let palette = theme::palette(ui.ctx());
-    let mut changed = false;
-    for (index, name) in CURVE_CHANNEL_NAMES.into_iter().enumerate() {
-        let (rect, response) = ui.allocate_exact_size(Vec2::splat(22.), Sense::click());
-        let selected = *channel == index;
+    // The same faint track as a side panel's segmented control, so the row reads
+    // as one control rather than loose dots.
+    let cell = Vec2::new(
+        TRACK_TARGET
+            .x
+            .min((ui.available_width() - 2. * TRACK_INSET) / targets.len() as f32),
+        TRACK_TARGET.y,
+    );
+    let track = Rect::from_min_size(
+        ui.cursor().min,
+        Vec2::new(
+            targets.len() as f32 * cell.x + 2. * TRACK_INSET,
+            TRACK_HEIGHT,
+        ),
+    );
+    ui.painter().rect_filled(
+        track,
+        control_radius(track.height()),
+        palette.tone(Tone::CARD),
+    );
+    ui.add_space(TRACK_INSET);
+    let mut chosen = None;
+    for target in targets {
+        let (rect, response) = ui.allocate_exact_size(cell, Sense::click());
+        let rect = rect.translate(Vec2::new(0., TRACK_INSET));
+        let is_selected = target.value == selected;
         let enabled = ui.is_enabled();
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, selected, name)
+            egui::WidgetInfo::selected(
+                egui::WidgetType::RadioButton,
+                enabled,
+                is_selected,
+                target.name,
+            )
         });
         let response = response
-            .on_hover_text(format!("{name} curve"))
+            .on_hover_text(if target.edited {
+                format!("{} · edited", target.hover)
+            } else {
+                target.hover.to_owned()
+            })
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let color = curve_color(&palette, index);
-        let center = rect.center();
-        if selected {
-            ui.painter().circle_filled(center, 5., color);
-            ui.painter()
-                .circle_stroke(center, 8.5, Stroke::new(1.5, color.gamma_multiply(0.7)));
+        let center = Pos2::new(rect.center().x, rect.top() + TRACK_TARGET.x / 2.);
+        let strength = if is_selected {
+            1.
+        } else if response.hovered() {
+            0.85
         } else {
-            let strength = if response.hovered() { 0.85 } else { 0.45 };
-            ui.painter()
-                .circle_filled(center, 5., color.gamma_multiply(strength));
+            0.45
+        };
+        paint(ui.painter(), target.value, center, strength);
+        if is_selected {
+            ui.painter().circle_stroke(
+                center,
+                8.5,
+                Stroke::new(1.5, ring(target.value).gamma_multiply(0.7)),
+            );
         }
-        if response.clicked() && !selected {
-            *channel = index;
-            changed = true;
+        if target.edited {
+            ui.painter().circle_filled(
+                Pos2::new(center.x, rect.bottom() - 2.),
+                1.5,
+                palette.tone(Tone::SOFT),
+            );
+        }
+        if response.clicked() && !is_selected {
+            chosen = Some(target.value);
         }
     }
-    changed
+    ui.add_space(TRACK_INSET);
+    chosen
+}
+/// A [`target_track`] on a row of its own, centred in the column, over
+/// content centred under it or spanning it: Color Grading's wheels, the Color
+/// Mixer's sliders. Where the column is too narrow for it, it fills the column.
+pub(in crate::app) fn centred_target_track<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    targets: &[TrackTarget<'_, T>],
+    selected: T,
+    paint: impl Fn(&egui::Painter, T, Pos2, f32),
+    ring: impl Fn(T) -> Color32,
+) -> Option<T> {
+    let (row, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), TRACK_HEIGHT),
+        Sense::hover(),
+    );
+    let width = target_track_width(targets.len()).min(row.width());
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_center_size(
+                row.center(),
+                Vec2::new(width, row.height()),
+            ))
+            .layout(egui::Layout::left_to_right(egui::Align::Min)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            target_track(ui, targets, selected, paint, ring)
+        },
+    )
+    .inner
+}
+/// Which curve the Tone Curve panel edits: the parametric curve, or the point
+/// curve of a channel (0 is RGB, 1–3 are R, G, B).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum CurveTarget {
+    Parametric,
+    Point(usize),
+}
+/// The Tone Curve's one picker of the curve to edit, a [`target_track`]: the
+/// parametric curve as a small curve glyph, then the point curves as a dot in
+/// each channel's color, RGB's white. The curves all apply together, so each
+/// edited one is marked. `edited` is in the picker's order. Returns the target
+/// chosen this frame.
+pub(in crate::app) fn curve_targets(
+    ui: &mut egui::Ui,
+    selected: CurveTarget,
+    edited: [bool; 5],
+) -> Option<CurveTarget> {
+    let palette = theme::palette(ui.ctx());
+    let hovers = [
+        "Parametric curve",
+        "RGB curve",
+        "Red curve",
+        "Green curve",
+        "Blue curve",
+    ];
+    let targets: Vec<_> = [
+        CurveTarget::Parametric,
+        CurveTarget::Point(0),
+        CurveTarget::Point(1),
+        CurveTarget::Point(2),
+        CurveTarget::Point(3),
+    ]
+    .into_iter()
+    .zip(hovers)
+    .zip(edited)
+    .map(|((value, hover), edited)| TrackTarget {
+        value,
+        name: match value {
+            CurveTarget::Parametric => "Parametric",
+            CurveTarget::Point(c) => CURVE_CHANNEL_NAMES[c],
+        },
+        hover,
+        edited,
+    })
+    .collect();
+    let color = |target| match target {
+        CurveTarget::Parametric => palette.tone(Tone::BRIGHT),
+        CurveTarget::Point(c) => curve_color(&palette, c),
+    };
+    target_track(
+        ui,
+        &targets,
+        selected,
+        |painter, target, center, strength| match target {
+            CurveTarget::Parametric => {
+                // A soft S, the parametric curve's own shape, in a box as wide as
+                // the dots.
+                // Flat at both ends, so it doesn't read as a slash.
+                let glyph = Rect::from_center_size(center, Vec2::new(12., 10.));
+                let steep = 7_f32;
+                let points = (0..=16)
+                    .map(|i| {
+                        let t = i as f32 / 16.;
+                        let y = 0.5 + 0.5 * (steep * (t - 0.5)).tanh() / (steep / 2.).tanh();
+                        Pos2::new(
+                            glyph.left() + t * glyph.width(),
+                            glyph.bottom() - y * glyph.height(),
+                        )
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(
+                    points,
+                    Stroke::new(1.75, color(target).gamma_multiply(strength)),
+                ));
+            }
+            CurveTarget::Point(_) => {
+                painter.circle_filled(center, 5., color(target).gamma_multiply(strength));
+            }
+        },
+        color,
+    )
 }
 /// A small read-out in a curve's top-left corner: what is under the pointer.
 fn curve_overlay(ui: &egui::Ui, rect: Rect, text: &str) {
@@ -1355,8 +1602,9 @@ pub(in crate::app) fn tone_curve_ui(
             egui::CursorIcon::Crosshair
         })
         .on_hover_text(CURVE_HINT);
-    // The selected point's values, typed. The row stays while none is selected,
-    // so selecting one never moves what lies below.
+    // The selected point's values, typed. While none is selected the row holds a
+    // quiet hint instead, at the same height, so selecting one never moves what
+    // lies below.
     ui.add_space(space::S);
     let mut point = state.selected.map(|i| curve.points[i].map(|v| v * 255.));
     let changed = ui
@@ -1365,9 +1613,21 @@ pub(in crate::app) fn tone_curve_ui(
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = space::S;
-                let x = point_field(ui, "Input", point.as_mut().map(|p| &mut p[0]));
+                let Some(point) = point.as_mut() else {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new("Select a point to type its values")
+                                .size(text::SMALL)
+                                .color(palette.tone(Tone::DISABLED)),
+                        )
+                        .truncate(),
+                    );
+                    return false;
+                };
+                let [x, y] = point;
+                let x = point_field(ui, "Input", x);
                 ui.add_space(space::M);
-                let y = point_field(ui, "Output", point.as_mut().map(|p| &mut p[1]));
+                let y = point_field(ui, "Output", y);
                 x || y
             },
         )
@@ -1462,9 +1722,9 @@ pub(in crate::app) fn curve_menu_items(
     item(ui, &paste, menu.copied.is_some(), CurveMenuChoice::Paste);
     chosen
 }
-/// A curve point's Input or Output, 0–255: a quiet caption and a number field,
-/// blank and disabled while no point is selected. Returns whether it changed.
-fn point_field(ui: &mut egui::Ui, label: &str, value: Option<&mut f32>) -> bool {
+/// A curve point's Input or Output, 0–255: a quiet caption and a number field.
+/// Returns whether it changed.
+fn point_field(ui: &mut egui::Ui, label: &str, value: &mut f32) -> bool {
     let palette = theme::palette(ui.ctx());
     ui.label(
         egui::RichText::new(label)
@@ -1486,27 +1746,18 @@ fn point_field(ui: &mut egui::Ui, label: &str, value: Option<&mut f32>) -> bool 
             visuals.corner_radius = radius::CONTROL.into();
             visuals.expansion = 0.;
         }
-        let size = Vec2::new(40., size::CONTROL);
-        match value {
-            Some(value) => named(
-                ui.add_sized(
-                    size,
-                    egui::DragValue::new(value)
-                        .range(0. ..=255.)
-                        .update_while_editing(false)
-                        .speed(1.)
-                        .fixed_decimals(0),
-                ),
-                label,
-            )
-            .changed(),
-            None => {
-                ui.add_enabled_ui(false, |ui| {
-                    ui.add_sized(size, egui::Button::new("–"));
-                });
-                false
-            }
-        }
+        named(
+            ui.add_sized(
+                Vec2::new(40., size::CONTROL),
+                egui::DragValue::new(value)
+                    .range(0. ..=255.)
+                    .update_while_editing(false)
+                    .speed(1.)
+                    .fixed_decimals(0),
+            ),
+            label,
+        )
+        .changed()
     })
     .inner
 }
@@ -2018,6 +2269,50 @@ pub(in crate::app) fn keyed_setting_slider(
         style,
     )
 }
+/// A [`setting_slider`] on a colored rail its panel picks, as Calibration's
+/// primaries take the Color Mixer's colors.
+pub(in crate::app) fn colored_setting_slider(
+    ui: &mut egui::Ui,
+    step: &mut StepName,
+    id: ParameterId,
+    value: &mut f32,
+    default: f32,
+    gradient: (Color32, Color32),
+) -> SliderEvent {
+    descriptor_slider(
+        ui,
+        step,
+        id.descriptor(),
+        value,
+        default,
+        Some(gradient),
+        false,
+        false,
+        false,
+    )
+}
+/// A [`setting_slider`] shown under `label` rather than its descriptor's own,
+/// where the panel's layout leaves out the caption that would name it, as the
+/// Tone Curve's Refine Saturation.
+pub(in crate::app) fn labeled_setting_slider(
+    ui: &mut egui::Ui,
+    step: &mut StepName,
+    id: ParameterId,
+    label: &str,
+    value: &mut f32,
+    default: f32,
+) -> SliderEvent {
+    let d = id.descriptor();
+    slider_styled(
+        ui,
+        step,
+        label,
+        value,
+        d.interactive.clone(),
+        default,
+        descriptor_style(d, None, false, false),
+    )
+}
 /// What a setting's slider shows in place of the photo while it is held with Alt
 /// (Option), for its tooltip: the panels show it on [`SliderEvent::AltHeld`], Basic's
 /// tone sliders their clipping (`develop::clipping::threshold_side`) and Detail's
@@ -2249,7 +2544,7 @@ pub(in crate::app) fn slider_styled(
         let label_response =
             ui.interact(label_rect, ui.id().with("label"), Sense::click_and_drag());
         let label_pos = label_rect.left_center();
-        let font = egui::FontId::proportional(text::SMALL);
+        let font = role::CONTROL_LABEL.font();
         if selected {
             // A lit label marks the slider the keys step, as in Lightroom.
             let galley =
@@ -2269,7 +2564,7 @@ pub(in crate::app) fn slider_styled(
                 egui::Align2::LEFT_CENTER,
                 label,
                 font,
-                palette.tone(Tone::SOFT),
+                palette.tone(role::CONTROL_LABEL.tone),
             );
         }
         if !drag_cancelled {
@@ -2320,7 +2615,7 @@ pub(in crate::app) fn slider_styled(
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 |ui| {
                     ui.set_clip_rect(value_rect.intersect(ui.clip_rect()));
-                    ui.style_mut().override_font_id = Some(egui::FontId::proportional(text::SMALL));
+                    ui.style_mut().override_font_id = Some(role::VALUE.font());
                     let spacing = ui.spacing_mut();
                     spacing.interact_size.x = 0.;
                     spacing.button_padding.x = 0.;
@@ -2636,7 +2931,7 @@ pub(in crate::app) fn slider_styled(
             context
         } else if matches!(
             context.as_str(),
-            "" | "Basic" | "Tone" | "Presence" | "Tone Curve"
+            "" | "Basic" | "Profile" | "White balance" | "Tone" | "Presence" | "Tone Curve"
         ) {
             label.to_string()
         } else {
@@ -2709,9 +3004,96 @@ pub(in crate::app) fn segment_bar<const N: usize>(
         .try_into()
         .expect("one response per label")
 }
+/// The height of a [`text_tabs`] line.
+pub(in crate::app) const TEXT_TABS_HEIGHT: f32 = 24.;
+/// Tabs as words on one line, for choosing what the controls under them show
+/// without the weight of a [`segmented`] track: the chosen one is bright over a
+/// short bar, the others quieter. The line takes the row's width; the words
+/// spread across `span`, the first word's ink starting at its left end and the
+/// last's ending at its right, so the line can match the width of a row under
+/// it. Where `span` is too short for gaps of [`space::M`], the words keep those
+/// gaps and are centred on it. Returns whether the choice changed.
+pub(in crate::app) fn text_tabs<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    options: &[(T, &str)],
+    span: egui::Rangef,
+) -> bool {
+    let palette = theme::palette(ui.ctx());
+    let font = role::CONTROL_LABEL.font();
+    let galleys: Vec<_> = options
+        .iter()
+        .map(|(_, word)| {
+            ui.painter()
+                .layout_no_wrap((*word).to_owned(), font.clone(), Color32::PLACEHOLDER)
+        })
+        .collect();
+    let widths: Vec<f32> = galleys.iter().map(|galley| galley.size().x).collect();
+    let ink: f32 = widths.iter().sum();
+    let gaps = options.len().saturating_sub(1).max(1) as f32;
+    let gap = ((span.span() - ink) / gaps).max(space::M);
+    let total = ink + gap * options.len().saturating_sub(1) as f32;
+    let (row, response) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), TEXT_TABS_HEIGHT),
+        Sense::hover(),
+    );
+    let enabled = ui.is_enabled();
+    let mut changed = false;
+    let first = span.center() - total / 2.;
+    let mut x = first;
+    for (index, (((option, word), galley), width)) in
+        options.iter().zip(galleys).zip(widths).enumerate()
+    {
+        let ink = Rect::from_min_size(Pos2::new(x, row.top()), Vec2::new(width, row.height()));
+        x += width + gap;
+        // Each tab takes half the gap on either side, so a click between two
+        // words lands on the nearer; the outer tabs stop at the line's ends.
+        let hit = ink.expand2(Vec2::new(gap / 2., 0.));
+        let hit = Rect::from_x_y_ranges(
+            hit.x_range()
+                .intersection(egui::Rangef::new(first, first + total)),
+            hit.y_range(),
+        );
+        let mut tab_response = ui.interact(hit, response.id.with(index), Sense::click());
+        let selected = *option == *value;
+        let hovered = enabled && tab_response.hovered();
+        let color = palette.tone(if !enabled {
+            Tone::DISABLED
+        } else if selected {
+            Tone::BRIGHT
+        } else if hovered {
+            Tone::TEXT
+        } else {
+            Tone::SECONDARY
+        });
+        ui.painter().galley_with_override_text_color(
+            Pos2::new(ink.left(), ink.center().y - galley.size().y / 2.),
+            galley,
+            color,
+        );
+        if selected {
+            let bar = Rect::from_min_max(
+                Pos2::new(ink.left(), row.bottom() - space::XXS),
+                Pos2::new(ink.right(), row.bottom()),
+            );
+            ui.painter().rect_filled(bar, radius::SMALL / 2., color);
+        }
+        tab_response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, selected, *word)
+        });
+        if enabled {
+            tab_response = tab_response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+        if enabled && tab_response.clicked() && !selected {
+            *value = *option;
+            changed = true;
+        }
+    }
+    changed
+}
 /// Corner radius for a control of this height, shared by segmented
 /// controls and action buttons so they read as one family.
-fn control_radius(height: f32) -> f32 {
+pub(in crate::app) fn control_radius(height: f32) -> f32 {
     (height * 0.27).round()
 }
 /// Padding each side of a label: roomy when there is space, never below the
@@ -2795,13 +3177,21 @@ fn segment_track(
     let inset = SEGMENT_INSET;
     let radius = control_radius(style.height);
     let track = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), style.height));
-    // Visible on the dark side panels as on lighter surfaces, so the pill
-    // sits inside a track as wide as the control.
+    // In a side panel a segmented control is a setting among the sliders, so
+    // its track and pill are a faint fill with no outline and its current
+    // label is text, not a highlight. Elsewhere the pill sits inside a track
+    // as wide as the control, visible on dark and light surfaces alike.
+    let quiet = in_section_side(ui);
+    let (track_fill, track_stroke) = if quiet {
+        (Tone::CARD, Stroke::NONE)
+    } else {
+        (Tone::BAR, Stroke::new(1., palette.tone(Tone::FIELD)))
+    };
     ui.painter().rect(
         track,
         radius,
-        palette.tone(Tone::BAR),
-        Stroke::new(1., palette.tone(Tone::FIELD)),
+        palette.tone(track_fill),
+        track_stroke,
         egui::StrokeKind::Inside,
     );
     let (widths, font) = segment_layout(ui, labels, style, track.width() - 2. * inset);
@@ -2865,11 +3255,16 @@ fn segment_track(
         }
     }
     if selected.is_some() {
+        let (pill, pill_stroke) = if quiet {
+            (Tone::OUTLINE, Stroke::NONE)
+        } else {
+            (Tone::HOVER, Stroke::new(1., palette.tone(Tone::PRESSED)))
+        };
         ui.painter().rect(
             segment(position),
             radius - inset,
-            palette.tone(Tone::HOVER),
-            Stroke::new(1., palette.tone(Tone::PRESSED)),
+            palette.tone(pill),
+            pill_stroke,
             egui::StrokeKind::Inside,
         );
     }
@@ -2894,9 +3289,10 @@ fn segment_track(
             None => 0.,
         };
         let color = if enabled {
+            let lit = if quiet { Tone::STRONG } else { Tone::BRIGHT };
             palette
                 .tone(Tone::SECONDARY)
-                .lerp_to_gamma(palette.tone(Tone::BRIGHT), weight)
+                .lerp_to_gamma(palette.tone(lit), weight)
         } else {
             palette.tone(Tone::PRESSED)
         };
@@ -3011,6 +3407,132 @@ pub(in crate::app) fn action_button(
         response
     }
 }
+/// A [`segmented`] control whose options wrap into rows of `columns` inside one
+/// track, for one choice with too many options for a row: a single pill marks
+/// the chosen one wherever it sits, so the rows read as one control rather than
+/// several. Each option has a hover tip saying what it does. It is as wide as
+/// the space left; returns whether the choice changed.
+pub(in crate::app) fn segmented_grid<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    options: &[(T, &str, &str)],
+    columns: usize,
+) -> bool {
+    let palette = theme::palette(ui.ctx());
+    let columns = columns.max(1);
+    let rows = options.len().div_ceil(columns).max(1);
+    let inset = SEGMENT_INSET;
+    // Each row is as tall as a one-row control and its pill sits in it as
+    // there, so the rows are as far apart as two such controls' labels.
+    let row_height = COMPACT_SEGMENTS.height;
+    let height = rows as f32 * row_height;
+    let (track, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    let cell_width = (track.width() - 2. * inset) / columns as f32;
+    let cell = |column: f32, row: f32| {
+        Rect::from_min_size(
+            track.min + Vec2::new(inset + column * cell_width, inset + row * row_height),
+            Vec2::new(cell_width, row_height - 2. * inset),
+        )
+    };
+    let radius = control_radius(COMPACT_SEGMENTS.height);
+    // The quiet look a segmented control has in a side panel, as
+    // [`segment_track`] draws it there.
+    let quiet = in_section_side(ui);
+    let (track_fill, track_stroke, pill, pill_stroke) = if quiet {
+        (Tone::CARD, Stroke::NONE, Tone::OUTLINE, Stroke::NONE)
+    } else {
+        (
+            Tone::BAR,
+            Stroke::new(1., palette.tone(Tone::FIELD)),
+            Tone::HOVER,
+            Stroke::new(1., palette.tone(Tone::PRESSED)),
+        )
+    };
+    ui.painter().rect(
+        track,
+        radius,
+        palette.tone(track_fill),
+        track_stroke,
+        egui::StrokeKind::Inside,
+    );
+    let selected = options.iter().position(|(option, ..)| *option == *value);
+    let enabled = ui.is_enabled();
+    let responses: Vec<_> = (0..options.len())
+        .map(|index| {
+            ui.interact(
+                cell((index % columns) as f32, (index / columns) as f32),
+                response.id.with(("segment", index)),
+                Sense::click(),
+            )
+        })
+        .collect();
+    for (index, cell_response) in responses.iter().enumerate() {
+        if selected != Some(index) && enabled && cell_response.hovered() {
+            ui.painter().rect_filled(
+                cell_response.rect,
+                radius - inset,
+                palette.tone(Tone::FIELD),
+            );
+        }
+    }
+    if let Some(index) = selected {
+        // The pill glides across and between the rows to a new choice.
+        let ctx = ui.ctx();
+        let column =
+            ctx.animate_value_with_time(response.id.with("column"), (index % columns) as f32, 0.18);
+        let row =
+            ctx.animate_value_with_time(response.id.with("row"), (index / columns) as f32, 0.18);
+        ui.painter().rect(
+            cell(column, row),
+            radius - inset,
+            palette.tone(pill),
+            pill_stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    let lit = if quiet { Tone::STRONG } else { Tone::BRIGHT };
+    let mut changed = false;
+    for (index, (cell_response, (option, label, tip))) in
+        responses.into_iter().zip(options).enumerate()
+    {
+        let color = palette.tone(if !enabled {
+            Tone::PRESSED
+        } else if selected == Some(index) {
+            lit
+        } else {
+            Tone::SECONDARY
+        });
+        let text = ui.painter().layout_no_wrap(
+            (*label).into(),
+            egui::FontId::proportional(COMPACT_SEGMENTS.font),
+            color,
+        );
+        ui.painter()
+            .galley(cell_response.rect.center() - text.size() / 2., text, color);
+        // A screen reader hears each option as a radio button, as in
+        // [`segment_track`].
+        cell_response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::RadioButton,
+                enabled,
+                selected == Some(index),
+                *label,
+            )
+        });
+        let cell_response = cell_response.on_hover_text(*tip);
+        let cell_response = if enabled {
+            cell_response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            cell_response
+        };
+        if enabled && cell_response.clicked() && *value != *option {
+            *value = *option;
+            changed = true;
+        }
+    }
+    changed
+}
 /// Whether a [`segmented`] control of `labels` fits the space left, with
 /// its segments and text at their tightest.
 pub(in crate::app) fn segments_fit(ui: &egui::Ui, labels: &[&str]) -> bool {
@@ -3056,9 +3578,22 @@ pub(in crate::app) fn dropdown(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt) 
     spacing.button_padding = Vec2::new(space::L, space::XS);
     spacing.icon_width = 14.;
     spacing.icon_spacing = space::S;
+    // In a side panel a drop-down's choice is a value, no louder than a
+    // slider's, and the field sits back from the panel until it is pointed at.
+    let quiet = in_section_side(ui);
+    if quiet {
+        ui.style_mut()
+            .text_styles
+            .insert(egui::TextStyle::Button, role::VALUE.font());
+    }
     let widgets = &mut ui.visuals_mut().widgets;
+    let (rest_fill, rest_outline) = if quiet {
+        (Tone::CARD, Tone::CARD)
+    } else {
+        (Tone::FIELD, Tone::RAISED)
+    };
     for (visuals, fill, outline) in [
-        (&mut widgets.inactive, Tone::FIELD, Tone::RAISED),
+        (&mut widgets.inactive, rest_fill, rest_outline),
         (&mut widgets.hovered, Tone::RAISED, Tone::OUTLINE),
         (&mut widgets.active, Tone::HOVER, Tone::OUTLINE),
         (&mut widgets.open, Tone::RAISED, Tone::OUTLINE_STRONG),
@@ -3096,6 +3631,38 @@ pub(in crate::app) fn dropdown_of_height(
     spacing.interact_size.y = height;
     spacing.button_padding.y = space::XXS;
     combo
+}
+/// The height of a [`caption_dropdown`] and of the other tools at a caption's
+/// end, such as a color selector.
+pub(in crate::app) const CAPTION_TOOL_HEIGHT: f32 = 20.;
+/// A [`dropdown`] at the end of a group's caption, such as White Balance's
+/// preset: its choice and chevron with no field around them until it is
+/// pointed at, so the caption line stays quiet. It is as wide as its choice;
+/// put it in a right-to-left layout to end it at the caption's end.
+pub(in crate::app) fn caption_dropdown(
+    ui: &mut egui::Ui,
+    id_salt: impl egui::AsIdSalt,
+) -> egui::ComboBox {
+    let combo = dropdown(ui, id_salt);
+    let spacing = ui.spacing_mut();
+    spacing.interact_size.y = CAPTION_TOOL_HEIGHT;
+    spacing.button_padding = Vec2::new(space::S, 0.);
+    spacing.icon_spacing = space::XS;
+    let widgets = &mut ui.visuals_mut().widgets;
+    for state in [
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+        &mut widgets.open,
+    ] {
+        state.corner_radius = radius::CONTROL.into();
+    }
+    let inactive = &mut widgets.inactive;
+    inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+    inactive.bg_fill = egui::Color32::TRANSPARENT;
+    inactive.bg_stroke = Stroke::NONE;
+    // As wide as the choice; egui keeps this as the least width.
+    combo.width(0.)
 }
 /// A row as tall as a [`dropdown`], laid out left to right, so the labels,
 /// buttons and checkboxes before and after a drop-down sit on its middle.
@@ -3480,6 +4047,29 @@ pub(in crate::app) fn name_dialog(ui: &egui::Ui, title: &str) {
             node.set_label(title);
             node.set_modal();
         });
+}
+/// A secondary action in a side panel, such as Auto beside a caption: its
+/// words at a control label's size and ink, framed only under the pointer, so
+/// it sits back from the controls it acts on. The frame grows out past the
+/// words, so they line up with the labels above and below.
+pub(in crate::app) fn text_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let palette = theme::palette(ui.ctx());
+    keep_style(ui, |ui| {
+        ui.spacing_mut().button_padding.x = 0.;
+        let widgets = &mut ui.visuals_mut().widgets;
+        for state in [&mut widgets.hovered, &mut widgets.active] {
+            state.expansion = space::S;
+        }
+        ui.add(
+            egui::Button::new(
+                egui::RichText::new(text)
+                    .size(role::CONTROL_LABEL.size)
+                    .color(palette.tone(role::CONTROL_LABEL.tone)),
+            )
+            .frame_when_inactive(false)
+            .min_size(Vec2::new(0., size::CONTROL)),
+        )
+    })
 }
 /// The button that confirms a modal window ("Done", "Export").
 pub(in crate::app) fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
@@ -4396,9 +4986,10 @@ pub(in crate::app) fn paint_drag_grip(painter: &egui::Painter, center: Pos2, ink
     }
 }
 
-/// The caption band at the top of Develop's tab panel, naming what it shows
-/// as the panels' section headers do. Returns the band, for what its right
-/// end holds.
+/// The title at the top of a tool drawer or of Develop's tab panel, naming
+/// what it shows as the edit panel's panel titles do: plain text in the
+/// [`role::PANEL_TITLE`] role, with no band behind it. Returns the title's
+/// row, for what its right end holds.
 pub(in crate::app) fn panel_caption(ui: &mut egui::Ui, name: &str) -> Rect {
     ui.add_space(inset::SECTION);
     caption_band(ui, name, false)
@@ -4415,8 +5006,6 @@ fn caption_band(ui: &mut egui::Ui, name: &str, grip: bool) -> Rect {
         Vec2::new(ui.available_width(), size::HEADER),
         Sense::hover(),
     );
-    ui.painter()
-        .rect_filled(rect, radius::CONTROL, palette.tone(Tone::CARD));
     let mut text_x = rect.left() + space::M;
     if grip {
         paint_drag_grip(
@@ -4429,9 +5018,9 @@ fn caption_band(ui: &mut egui::Ui, name: &str, grip: bool) -> Rect {
     ui.painter().text(
         Pos2::new(text_x, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        name.to_uppercase(),
-        egui::FontId::proportional(text::SMALL),
-        palette.tone(Tone::MUTED),
+        name,
+        role::PANEL_TITLE.font(),
+        palette.tone(role::PANEL_TITLE.tone),
     );
     rect
 }

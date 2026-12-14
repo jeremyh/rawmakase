@@ -66,7 +66,7 @@ fn the_switch_is_an_edit_and_a_result_is_not() {
     let plain = fixture(Provider::Cpu, Behaviour::default()).plain();
     editor.core.document.set_image(plain.clone());
     let tree = controls_frame(&ctx, &mut editor, vec![]);
-    let switch = labelled(&tree, "AI Denoise").expect("the AI Denoise switch");
+    let switch = labelled(&tree, "Enable AI Denoise").expect("the AI Denoise switch");
     click(&ctx, &mut editor, switch);
     assert!(editor.core.document.edit.recipe().ai_denoise.enabled);
     let (steps, applied) = editor.core.document.edit.history().steps();

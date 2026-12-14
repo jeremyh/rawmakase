@@ -204,6 +204,9 @@ fn the_basic_panel_offers_relative_white_balance_for_a_jpeg() {
             modifiers: egui::Modifiers::NONE,
         }],
     );
+    // The frame that closed it still had its items, under the WB preset; a
+    // click comes a frame later.
+    controls_frame(&ctx, &mut editor, vec![]);
     let [down, up] = press_and_release(centre(&white_balance));
     controls_frame(&ctx, &mut editor, down);
     controls_frame(&ctx, &mut editor, up);
@@ -535,6 +538,30 @@ fn lens_photo(lens: crate::optics::LensCorrection) -> Metadata {
 /// `on` and the file's own correction `file`, as `<name>.png`
 /// ([`crate::app::ui::shots`]).
 fn lens_corrections_shot(name: &str, m: Metadata, on: bool, file: bool) {
+    lens_corrections_shot_with(name, m, on, file, None);
+}
+
+/// [`lens_corrections_shot`] with Lensfun's database `db` installed and its
+/// suggestions on.
+fn lens_corrections_shot_with(
+    name: &str,
+    m: Metadata,
+    on: bool,
+    file: bool,
+    db: Option<std::sync::Arc<crate::lens::lensfun::installed::Installed>>,
+) {
+    lens_corrections_shot_at(name, m, on, file, db, 340.);
+}
+
+/// [`lens_corrections_shot_with`] in a panel `width` wide.
+fn lens_corrections_shot_at(
+    name: &str,
+    m: Metadata,
+    on: bool,
+    file: bool,
+    db: Option<std::sync::Arc<crate::lens::lensfun::installed::Installed>>,
+    width: f32,
+) {
     use crate::model::recipe::{ProfileCorrections, Recipe};
     let mut recipe = Recipe {
         lens_file_correction: file,
@@ -549,14 +576,13 @@ fn lens_corrections_shot(name: &str, m: Metadata, on: bool, file: bool) {
     let mut step = crate::app::develop::step_name::StepName::default();
     let mut view = crate::app::develop::state::ViewState::default();
     let lensfun = super::lensfun::View {
-        db: None,
+        suggest: db.is_some(),
+        db,
         matched: None,
         running: None,
         progress: None,
         failure: None,
-        suggest: false,
     };
-    let width = 340.;
     crate::app::ui::shots::shot(
         name,
         Vec2::new(width + 20., if on { 720. } else { 640. }),
@@ -658,6 +684,70 @@ fn shots_of_lens_corrections_stored_in_the_file() {
         true,
         false,
     );
+}
+
+/// The Profile part of Lens Corrections in the states people meet with
+/// Lensfun's profiles installed: a photo that names no lens, one Lensfun
+/// matches, the Lensfun lens chosen, and an imported Adobe profile in use.
+#[test]
+fn shots_of_the_lens_profile_section() {
+    use crate::lens::lensfun::fixture;
+    use crate::optics::{LensCorrection, Radial};
+    let db = fixture::installed(0.02, 1).get();
+    let dng = LensCorrection {
+        source: LensCorrection::DNG_OPCODES.into(),
+        default_on: true,
+        distortion: Radial::new(vec![0., 1.], vec![1., 1.02]),
+        ..Default::default()
+    };
+    let unnamed = Metadata {
+        lens_model: String::new(),
+        lens: Some(dng),
+        ..fixture::photo()
+    };
+    lens_corrections_shot_with(
+        "lens-profile-unnamed",
+        unnamed.clone(),
+        false,
+        true,
+        db.clone(),
+    );
+    // The panel at its narrowest, less its frame's margins.
+    let narrowest = crate::app::shell::workspace::ADJUSTMENTS_MIN - 2. * 8.;
+    lens_corrections_shot_at(
+        "lens-profile-unnamed-narrowest",
+        unnamed,
+        false,
+        true,
+        db.clone(),
+        narrowest,
+    );
+    let matched = fixture::photo();
+    lens_corrections_shot_with(
+        "lens-profile-matched",
+        matched.clone(),
+        false,
+        true,
+        db.clone(),
+    );
+    lens_corrections_shot_with("lens-profile-on", matched, true, true, db.clone());
+    let mut adobe = Metadata {
+        focal: 35.,
+        aperture: 2.,
+        width: 6000,
+        height: 4000,
+        ..sony_photo()
+    };
+    let lcp = crate::lens::lcp::test_profile(
+        "SONY",
+        &adobe.lens_model,
+        "Adobe (Sony FE 55mm F1.8 ZA)",
+        -0.05,
+        -0.5,
+    );
+    adobe.lens_profiles =
+        crate::lens::lcp::Library::from_texts([("sony.lcp", lcp.as_str())]).for_photo(&adobe);
+    lens_corrections_shot_with("lens-profile-adobe-on", adobe, true, true, db);
 }
 
 /// A Sony photo whose lateral CA always applies and whose fuller tables stand in
@@ -2044,8 +2134,40 @@ fn shots_of_the_narrow_adjustments_panel() {
         },
     );
 
-    // HSL's Adjust row sits beside its label wherever its tabs fit there,
-    // and above them only in a narrow panel.
+    // Upright's mode on its caption: Auto at the default width, and Guided,
+    // with its guides' row, at the narrowest.
+    for (name, panel, mode) in [
+        (
+            "default-adjustments-upright-auto",
+            crate::app::shell::workspace::ADJUSTMENTS_DEFAULT,
+            crate::model::transform::UprightMode::Auto,
+        ),
+        (
+            "narrow-adjustments-upright-guided",
+            ADJUSTMENTS_MIN,
+            crate::model::transform::UprightMode::Guided,
+        ),
+    ] {
+        crate::app::ui::shots::shot(
+            name,
+            Vec2::new(panel, 700.),
+            move |e, _| {
+                e.core.document.edit.setup_mut().upright.mode = mode;
+                if mode == crate::model::transform::UprightMode::Guided {
+                    e.view.set_tool(Tool::Guided);
+                }
+            },
+            move |e, ctx| {
+                draw_panel_at(ctx, panel, 684., &mut |ui| {
+                    only_open(ui, &["Transform"]);
+                    e.controls(ui);
+                });
+            },
+        );
+    }
+
+    // The mixer's line of tabs and its targeted button, at the narrowest
+    // panel and the default.
     for (name, panel) in [
         ("narrow-adjustments-hsl", ADJUSTMENTS_MIN),
         (
@@ -2707,11 +2829,8 @@ fn painted_captions_keep_clear_of_their_controls_at_every_panel_width() {
             caption.right(),
             switch.x0
         );
-        // From the section's contents' left, where Visualize Range starts.
-        let left = labelled(tree, "Visualize Range")
-            .and_then(|n| n.bounds())
-            .expect("Point Color shows Visualize Range")
-            .x0 as f32;
+        // From the section's contents' left, where the Adjust caption starts.
+        let left = painted("ADJUST").left();
         let caption_end = left + caption_end;
         for range in ["Hue Range", "Sat Range", "Lum Range"] {
             let caption = painted(range);
@@ -2733,7 +2852,7 @@ fn the_experimental_tag_keeps_clear_of_the_drawer_caption_at_every_panel_width()
     use crate::app::shell::workspace::{ADJUSTMENTS_DEFAULT, ADJUSTMENTS_MIN};
     use crate::app::ui::widgets::{LabelColumn, SectionGroup, SectionSide};
 
-    for (tool, caption) in [(Tool::Remove, "SPOT REMOVAL"), (Tool::RedEye, "RED EYE")] {
+    for (tool, caption) in [(Tool::Remove, "Spot Removal"), (Tool::RedEye, "Red Eye")] {
         let ctx = egui::Context::default();
         let mut e = Editor::with_context(&ctx, None, Default::default(), None);
         e.view.set_tool(tool);
@@ -2776,6 +2895,1196 @@ fn the_experimental_tag_keeps_clear_of_the_drawer_caption_at_every_panel_width()
                 "{caption} ends at {:.1}, past its tag's start {:.1}, in a {panel} pt panel",
                 title.right(),
                 tag.left()
+            );
+        }
+    }
+}
+/// The Color Mixer's Color mode with its first and last swatch chosen, and its
+/// Sat tab, at the default and narrowest panel widths, for judging the swatch
+/// row against the tab line and the sliders ([`crate::app::ui::shots`]).
+#[test]
+fn shots_of_the_color_mixer() {
+    use crate::app::develop::state::MixerTab;
+    use crate::app::shell::workspace::{ADJUSTMENTS_DEFAULT, ADJUSTMENTS_MIN};
+    let states: [(&str, Option<usize>); 3] =
+        [("red", Some(0)), ("magenta", Some(7)), ("sat", None)];
+    for (width_name, width) in [
+        ("default", ADJUSTMENTS_DEFAULT),
+        ("narrow", ADJUSTMENTS_MIN),
+    ] {
+        for (state, band) in states {
+            crate::app::ui::shots::shot(
+                &format!("color-mixer-{width_name}-{state}"),
+                Vec2::new(width + 20., 420.),
+                |e, _| {
+                    e.view.mixer_tab = MixerTab::Mixer;
+                    match band {
+                        Some(i) => {
+                            e.view.mixer_color = true;
+                            e.view.selected_band = i;
+                        }
+                        None => {
+                            e.view.mixer_color = false;
+                            e.view.mixer_adjust = 1;
+                        }
+                    }
+                },
+                |e, ctx| {
+                    crate::app::ui::shots::panel(ctx, width, |ui| {
+                        let _side = crate::app::ui::widgets::SectionSide::enter(
+                            ui,
+                            crate::app::ui::widgets::SectionGroup::DevelopRight,
+                        );
+                        controls_with_open(e, ui, &["Color Mixer"]);
+                    });
+                },
+            );
+        }
+    }
+}
+
+/// The Calibration panel, its primaries' Hue and Saturation rails in the Color
+/// Mixer's colors: at rest and with every slider moved, at the default and
+/// narrowest panel widths ([`crate::app::ui::shots`]).
+#[test]
+fn shots_of_calibration() {
+    use crate::app::shell::workspace::{ADJUSTMENTS_DEFAULT, ADJUSTMENTS_MIN};
+    for (width_name, width) in [
+        ("default", ADJUSTMENTS_DEFAULT),
+        ("narrow", ADJUSTMENTS_MIN),
+    ] {
+        for edited in [false, true] {
+            let state = if edited { "edited" } else { "rest" };
+            crate::app::ui::shots::shot(
+                &format!("calibration-{width_name}-{state}"),
+                Vec2::new(width + 20., 760.),
+                |e, _| {
+                    if edited {
+                        let effects = &mut e.core.document.edit.setup_mut().effects;
+                        effects.shadow_tint = 0.3;
+                        effects.calibration = [[-0.5, 0.4], [0.6, -0.3], [0.25, 0.8]];
+                    }
+                },
+                |e, ctx| {
+                    crate::app::ui::shots::panel(ctx, width, |ui| {
+                        let _side = crate::app::ui::widgets::SectionSide::enter(
+                            ui,
+                            crate::app::ui::widgets::SectionGroup::DevelopRight,
+                        );
+                        controls_with_open(e, ui, &["Calibration"]);
+                    });
+                },
+            );
+        }
+    }
+}
+
+/// The Color Mixer's Point Color tab: empty, with a shifted swatch, and with
+/// its ranges open and Visualize Range on, at the default and narrowest panel
+/// widths ([`crate::app::ui::shots`]).
+#[test]
+fn shots_of_point_color() {
+    use crate::app::develop::state::MixerTab;
+    use crate::app::shell::workspace::{ADJUSTMENTS_DEFAULT, ADJUSTMENTS_MIN};
+    use crate::model::point_color::PointColor;
+    for (width_name, width) in [
+        ("default", ADJUSTMENTS_DEFAULT),
+        ("narrow", ADJUSTMENTS_MIN),
+    ] {
+        for state in ["empty", "shifted", "ranges", "edited-ranges"] {
+            crate::app::ui::shots::shot(
+                &format!("point-color-{width_name}-{state}"),
+                Vec2::new(width + 20., 640.),
+                |e, _| {
+                    e.view.mixer_tab = MixerTab::PointColor;
+                    if state == "empty" {
+                        return;
+                    }
+                    let mut skin = PointColor::sampled([0.35, 0.45, 0.55]);
+                    skin.shift = [0.3, -0.25, 0.2];
+                    let points = e.core.document.edit.setup_mut();
+                    points.point_colors.push(skin);
+                    points
+                        .point_colors
+                        .push(PointColor::sampled([4., 0.6, 0.4]));
+                    e.view.point_color.selected = Some(0);
+                    if state == "ranges" {
+                        e.view.point_color.ranges = true;
+                        e.view.point_color.visualize = true;
+                    }
+                    if state == "edited-ranges" {
+                        let skin = &mut e.core.document.edit.setup_mut().point_colors[0];
+                        skin.hue_range[1] = 0.25;
+                    }
+                },
+                |e, ctx| {
+                    crate::app::ui::shots::panel(ctx, width, |ui| {
+                        let _side = crate::app::ui::widgets::SectionSide::enter(
+                            ui,
+                            crate::app::ui::widgets::SectionGroup::DevelopRight,
+                        );
+                        controls_with_open(e, ui, &["Color Mixer"]);
+                    });
+                },
+            );
+        }
+    }
+}
+
+/// Tone Curve's Levels folds under its caption: folded while it holds no edit,
+/// open once it does, and a click on the caption opens and folds it.
+#[test]
+fn tone_curve_levels_fold_under_their_caption() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut e = Editor::with_context(&ctx, None, Default::default(), None);
+    // Basic folded, so Tone Curve's controls are on screen.
+    crate::app::ui::widgets::seed_sections(
+        &ctx,
+        &["Basic".to_string()].into(),
+        &Default::default(),
+        &Default::default(),
+    );
+    let tree = controls_frame(&ctx, &mut e, vec![]);
+    assert!(labelled(&tree, "Black point").is_none(), "folded");
+    let caption = labelled(&tree, "Levels").expect("the caption").clone();
+    click(&ctx, &mut e, &caption);
+    let tree = controls_frame(&ctx, &mut e, vec![]);
+    assert!(labelled(&tree, "Black point").is_some(), "opened");
+    click(&ctx, &mut e, &caption);
+    let tree = controls_frame(&ctx, &mut e, vec![]);
+    assert!(labelled(&tree, "Black point").is_none(), "folded again");
+
+    // A photo whose edit sets Levels shows them.
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut e = Editor::with_context(&ctx, None, Default::default(), None);
+    e.core.document.edit.change(None, |r| r.midtone = 1.2);
+    let tree = controls_frame(&ctx, &mut e, vec![]);
+    assert!(
+        labelled(&tree, "Black point").is_some(),
+        "open with an edit"
+    );
+}
+
+/// Draws the edit panel with only the sections titled in `open` open.
+fn controls_with_open(e: &mut Editor, ui: &mut egui::Ui, open: &[&str]) {
+    const SECTIONS: [&str; 11] = [
+        "Basic",
+        "Tone Curve",
+        "Color Mixer",
+        "B&W",
+        "Color Grading",
+        "Detail",
+        "Lens Corrections",
+        "Transform",
+        "Effects",
+        "Calibration",
+        "Negative",
+    ];
+    for name in SECTIONS {
+        crate::app::ui::widgets::set_section_open(ui, name, open.contains(&name));
+    }
+    e.controls(ui);
+}
+
+/// The edit panel's sections for a raw photo with edits in Detail and Effects,
+/// for judging its hierarchy and spacing ([`crate::app::ui::shots`]).
+#[test]
+fn shots_of_the_edit_panel() {
+    const HEIGHT: f32 = 1800.;
+    let groups: [(&str, &[&str]); 5] = [
+        ("light", &["Basic", "Tone Curve"]),
+        ("color", &["Color Mixer", "Color Grading", "Calibration"]),
+        ("detail", &["Detail"]),
+        ("optics", &["Lens Corrections", "Transform"]),
+        ("effects", &["Effects"]),
+    ];
+    for (name, open) in groups {
+        crate::app::ui::shots::shot(
+            &format!("edit-panel-{name}"),
+            Vec2::new(340., HEIGHT),
+            |e, _| {
+                e.core.document.opened_at("/photos/Portrait.ARW".into());
+                e.core.document.metadata = Some(Metadata {
+                    make: "Sony".into(),
+                    model: "ILCE-7M3".into(),
+                    lens_model: "FE 55mm F1.8 ZA".into(),
+                    iso: 100.,
+                    width: 6000,
+                    height: 4000,
+                    ..Default::default()
+                });
+                e.refresh_photo_defaults();
+                // Edits in Detail and Effects, which their headers mark.
+                e.core.document.edit.change(None, |r| {
+                    r.sharpening = 0.6;
+                    r.effects.grain = 0.2;
+                });
+            },
+            move |e, ctx| {
+                crate::app::ui::shots::panel(ctx, 320., |ui| {
+                    let _side = crate::app::ui::widgets::SectionSide::enter(
+                        ui,
+                        crate::app::ui::widgets::SectionGroup::DevelopRight,
+                    );
+                    egui::ScrollArea::vertical()
+                        .max_height(HEIGHT)
+                        .min_scrolled_height(HEIGHT)
+                        .show(ui, |ui| {
+                            e.ensure_aspect_read();
+                            controls_with_open(e, ui, open);
+                            e.reconcile_view();
+                        });
+                });
+            },
+        );
+    }
+}
+
+/// A panel whose settings differ from the photo's raw defaults has a dot after
+/// its title, and only that panel: a raw photo's default sharpening is no edit.
+#[test]
+fn an_edited_panel_has_a_dot_after_its_title() {
+    let ctx = egui::Context::default();
+    let mut e = Editor::with_context(&ctx, None, Default::default(), None);
+    e.core.document.opened_at("/photos/Portrait.ARW".into());
+    e.core.document.metadata = Some(Metadata {
+        make: "Sony".into(),
+        model: "ILCE-7M3".into(),
+        iso: 100.,
+        width: 6000,
+        height: 4000,
+        ..Default::default()
+    });
+    e.refresh_photo_defaults();
+    let dots = |editor: &mut Editor| -> Vec<Pos2> {
+        let accent = crate::app::ui::theme::palette(&ctx).accent();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 6000.))),
+                ..Default::default()
+            },
+            |ui| {
+                let _side = crate::app::ui::widgets::SectionSide::enter(
+                    ui,
+                    crate::app::ui::widgets::SectionGroup::DevelopRight,
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    editor.controls(ui);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Circle(c) if c.radius == 3. && c.fill == accent => Some(c.center),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(dots(&mut e), vec![]);
+    e.core
+        .document
+        .edit
+        .change(None, |r| r.sharpening = (r.sharpening + 0.2).min(1.5));
+    assert_eq!(dots(&mut e).len(), 1);
+}
+
+/// Black & White and HDR are toggles on the Profile caption's line, above its
+/// drop-down, sharing a middle, right after the caption's word as a pair,
+/// nearer each other than B&W is to the caption; they take no row of their
+/// own. White Balance's preset follows its caption's word in the same way,
+/// the selector, a tool, alone at the line's end, with Temp right under it.
+#[test]
+fn black_white_and_hdr_sit_on_the_profile_caption() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut e = Editor::with_context(&ctx, None, Default::default(), None);
+    e.core.document.opened_at("/photos/Portrait.ARW".into());
+    e.core.document.metadata = Some(Metadata {
+        make: "Sony".into(),
+        model: "ILCE-7M3".into(),
+        iso: 100.,
+        width: 6000,
+        height: 4000,
+        ..Default::default()
+    });
+    e.refresh_photo_defaults();
+    let mut tree = None;
+    for _ in 0..2 {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 2000.))),
+                ..Default::default()
+            },
+            |ui| {
+                let _side = crate::app::ui::widgets::SectionSide::enter(
+                    ui,
+                    crate::app::ui::widgets::SectionGroup::DevelopRight,
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    e.controls(ui);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        tree = output.platform_output.accesskit_update;
+    }
+    let tree = tree.expect("accesskit is on");
+    let bounds = |label: &str| {
+        let b = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("{label}"));
+        Rect::from_min_max(
+            Pos2::new(b.x0 as f32, b.y0 as f32),
+            Pos2::new(b.x1 as f32, b.y1 as f32),
+        )
+    };
+    let (bw, hdr, profile, browse) = (
+        bounds("Black & White"),
+        bounds("HDR"),
+        bounds("Profile"),
+        bounds("Browse looks"),
+    );
+    assert!(
+        (bw.center().y - hdr.center().y).abs() < 0.5,
+        "{bw:?} {hdr:?}"
+    );
+    assert!(bw.right() < hdr.left(), "{bw:?} {hdr:?}");
+    assert!(hdr.bottom() <= profile.top(), "{hdr:?} {profile:?}");
+    assert!(
+        profile.top() - hdr.bottom() < space::L,
+        "{hdr:?} {profile:?}"
+    );
+    // On the left half of the line, where the eye starts, not at its end.
+    let middle = (profile.left() + browse.right()) / 2.;
+    assert!(
+        bw.left() > profile.left() && hdr.right() < middle,
+        "{bw:?} {hdr:?} {middle}"
+    );
+    assert!(
+        hdr.left() - bw.right() <= space::XXS + 0.5,
+        "{bw:?} {hdr:?}"
+    );
+    assert!(hdr.right() < browse.left(), "{hdr:?} {browse:?}");
+    let (white_balance, selector, temp) = (
+        bounds("White balance"),
+        bounds("White balance selector"),
+        bounds("Temp"),
+    );
+    assert!(
+        (white_balance.height() - crate::app::ui::widgets::CAPTION_TOOL_HEIGHT).abs() < 0.5,
+        "{white_balance:?}"
+    );
+    assert!(white_balance.left() < middle, "{white_balance:?} {middle}");
+    // The selector ends the line on its own, well clear of the preset.
+    assert!(
+        selector.left() - white_balance.right() > space::XL,
+        "{white_balance:?} {selector:?}"
+    );
+    assert!(
+        white_balance.bottom() <= temp.top(),
+        "{white_balance:?} {temp:?}"
+    );
+    assert!(
+        temp.top() - white_balance.bottom() < space::XXL,
+        "{white_balance:?} {temp:?}"
+    );
+}
+
+/// The top of the Light tab with Black & White and HDR both on, for judging
+/// their toggles on the Profile caption ([`crate::app::ui::shots`]).
+#[test]
+fn shots_of_the_profile_caption_toggles_on() {
+    const HEIGHT: f32 = 700.;
+    crate::app::ui::shots::shot(
+        "edit-panel-light-toggles-on",
+        Vec2::new(340., HEIGHT),
+        |e, _| {
+            e.core.document.opened_at("/photos/Portrait.ARW".into());
+            e.core.document.metadata = Some(Metadata {
+                make: "Sony".into(),
+                model: "ILCE-7M3".into(),
+                iso: 100.,
+                width: 6000,
+                height: 4000,
+                ..Default::default()
+            });
+            e.refresh_photo_defaults();
+            e.core.document.edit.change(None, |r| {
+                r.hdr.enabled = true;
+                r.effects.monochrome = true;
+            });
+        },
+        |e, ctx| {
+            crate::app::ui::shots::panel(ctx, 320., |ui| {
+                let _side = crate::app::ui::widgets::SectionSide::enter(
+                    ui,
+                    crate::app::ui::widgets::SectionGroup::DevelopRight,
+                );
+                e.controls(ui);
+            });
+        },
+    );
+}
+
+/// The community profile offer in each state it shows, one card under
+/// another: available, another downloading, downloading, installed, in use,
+/// failed, and two profiles for one camera ([`crate::app::ui::shots`]).
+#[test]
+fn shots_of_the_community_profile_offer() {
+    use crate::app::develop::profile_download::{Offer, Offered};
+    use crate::camera_profiles::catalogue::{Status, catalogue};
+    let entries = catalogue().entries();
+    let offered = |i: usize, status: Status, in_use: bool, failure: Option<&str>| Offered {
+        entry: &entries[i % entries.len()],
+        status,
+        in_use,
+        failure: failure.map(str::to_owned),
+    };
+    let one = |o: Offered| Offer {
+        profiles: vec![o],
+        running: None,
+    };
+    let id = entries[0].profile.id.as_str();
+    let offers = [
+        one(offered(0, Status::Available, false, None)),
+        Offer {
+            profiles: vec![offered(0, Status::Available, false, None)],
+            running: Some((id, 0.4, true)),
+        },
+        one(offered(0, Status::Installed("x.dcp".into()), false, None)),
+        one(offered(0, Status::Installed("x.dcp".into()), true, None)),
+        one(offered(
+            0,
+            Status::Available,
+            false,
+            Some("the server answered 503"),
+        )),
+        Offer {
+            profiles: vec![
+                offered(0, Status::Available, false, None),
+                offered(1, Status::Available, false, None),
+            ],
+            running: None,
+        },
+    ];
+    crate::app::ui::shots::shot(
+        "community-profile-offer",
+        Vec2::new(340., 1300.),
+        |_, _| {},
+        |_, ctx| {
+            crate::app::ui::shots::panel(ctx, 320., |ui| {
+                let _side = crate::app::ui::widgets::SectionSide::enter(
+                    ui,
+                    crate::app::ui::widgets::SectionGroup::DevelopRight,
+                );
+                ui.add_space(space::M);
+                for (i, offer) in offers.iter().enumerate() {
+                    ui.push_id(i, |ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(16, 0))
+                            .show(ui, |ui| super::profile_offer::card(ui, offer));
+                    });
+                    ui.add_space(space::L);
+                }
+            });
+        },
+    );
+}
+
+/// The Color Mixer chooses what its sliders show on one line of tabs under
+/// Mixer and Point Color: first Color, where it opens, for one color's
+/// three, then Hue, Sat, Lum and All for every color, as the Color and HSL
+/// mixers did.
+#[test]
+fn the_color_mixer_chooses_its_sliders_on_one_line_of_tabs() {
+    use crate::app::develop::state::MixerTab;
+    use egui::accesskit::Role;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    crate::app::ui::icons::install(&ctx);
+    let mut e = Editor::with_context(&ctx, None, Default::default(), None);
+    e.core.document.opened_at("/photos/Portrait.ARW".into());
+    e.core.document.metadata = Some(Metadata {
+        make: "Sony".into(),
+        model: "ILCE-7M3".into(),
+        width: 6000,
+        height: 4000,
+        ..Default::default()
+    });
+    e.refresh_photo_defaults();
+    e.view.mixer_tab = MixerTab::Mixer;
+    let frame = |e: &mut Editor, events: Vec<egui::Event>| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 2000.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let _side = crate::app::ui::widgets::SectionSide::enter(
+                    ui,
+                    crate::app::ui::widgets::SectionGroup::DevelopRight,
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    controls_with_open(e, ui, &["Color Mixer"]);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        output
+            .platform_output
+            .accesskit_update
+            .expect("accesskit is on")
+    };
+    frame(&mut e, vec![]);
+    let tree = frame(&mut e, vec![]);
+    let node = |tree: &egui::accesskit::TreeUpdate, label: &str| {
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label) && n.role() == Role::RadioButton)
+            .map(|(_, n)| n.clone())
+            .unwrap_or_else(|| panic!("no {label} tab"))
+    };
+    let tabs: Vec<_> = ["Color", "Hue", "Sat", "Lum", "All"]
+        .map(|label| node(&tree, label))
+        .into_iter()
+        .collect();
+    let point_color = centre(&node(&tree, "Point Color"));
+    for tab in &tabs {
+        assert!((centre(tab).y - centre(&tabs[0]).y).abs() < 0.5);
+        assert!(centre(tab).y > point_color.y);
+    }
+    for pair in tabs.windows(2) {
+        assert!(centre(&pair[0]).x < centre(&pair[1]).x);
+    }
+    assert_eq!(tabs[0].toggled(), Some(egui::accesskit::Toggled::True));
+    // The old rows' labels are gone with their rows.
+    assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some("HSL")));
+    let click = |e: &mut Editor, at: Pos2| {
+        let [down, up] = press_and_release(at);
+        frame(e, down);
+        frame(e, up);
+        frame(e, vec![])
+    };
+    click(&mut e, centre(&tabs[2]));
+    assert!(!e.view.mixer_color);
+    assert_eq!(e.view.mixer_adjust, 1);
+    click(&mut e, centre(&tabs[0]));
+    assert!(e.view.mixer_color);
+}
+
+/// The Color Mixer's tab line spans the column, as the Mixer and Point Color
+/// switch above it does: Color starts on the switch's left edge and All ends a
+/// gap before the targeted button at the line's end. It doesn't stop near the
+/// centred swatch track's width, which would stack two rows of nearly the same
+/// width.
+#[test]
+fn the_color_mixer_tabs_span_the_column() {
+    use crate::app::develop::state::MixerTab;
+    use crate::app::ui::design::space;
+    use egui::accesskit::Role;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    crate::app::ui::icons::install(&ctx);
+    let mut e = Editor::with_context(&ctx, None, Default::default(), None);
+    e.core.document.opened_at("/photos/Portrait.ARW".into());
+    e.refresh_photo_defaults();
+    e.view.mixer_tab = MixerTab::Mixer;
+    e.view.mixer_color = true;
+    let frame = |e: &mut Editor| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 2000.))),
+                ..Default::default()
+            },
+            |ui| {
+                let _side = crate::app::ui::widgets::SectionSide::enter(
+                    ui,
+                    crate::app::ui::widgets::SectionGroup::DevelopRight,
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    controls_with_open(e, ui, &["Color Mixer"]);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        output
+            .platform_output
+            .accesskit_update
+            .expect("accesskit is on")
+    };
+    frame(&mut e);
+    let tree = frame(&mut e);
+    let bounds = |label: &str| {
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label) && n.role() == Role::RadioButton)
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("no {label}"))
+    };
+    // The switch's segments sit inset in its track by space::XXS.
+    let switch_left = bounds("Mixer").x0 - space::XXS as f64;
+    let switch_right = bounds("Point Color").x1 + space::XXS as f64;
+    let color = bounds("Color");
+    let all = bounds("All");
+    assert!(
+        (color.x0 - switch_left).abs() < 0.5,
+        "{color:?} {switch_left}"
+    );
+    // The targeted button is 22 pt and overhangs the column by 4 pt.
+    let before_button = switch_right - 18. - space::M as f64;
+    assert!(
+        (all.x1 - before_button).abs() < 0.5,
+        "{all:?} {before_button}"
+    );
+}
+
+/// Point Color chooses its colors first: Range, its ranges and Visualize Range
+/// sit under the swatches, above the Adjust caption and the shifts and
+/// Variance under it.
+#[test]
+fn point_color_chooses_its_colors_above_what_it_does_to_them() {
+    use crate::app::develop::state::MixerTab;
+    use crate::model::point_color::PointColor;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    crate::app::ui::icons::install(&ctx);
+    let mut e = Editor::with_context(&ctx, None, Default::default(), None);
+    e.core.document.opened_at("/photos/Portrait.ARW".into());
+    e.refresh_photo_defaults();
+    e.core
+        .document
+        .edit
+        .setup_mut()
+        .point_colors
+        .push(PointColor::sampled([1., 0.5, 0.5]));
+    e.view.mixer_tab = MixerTab::PointColor;
+    e.view.point_color.selected = Some(0);
+    let frame = |e: &mut Editor| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 2000.))),
+                ..Default::default()
+            },
+            |ui| {
+                let _side = crate::app::ui::widgets::SectionSide::enter(
+                    ui,
+                    crate::app::ui::widgets::SectionGroup::DevelopRight,
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    controls_with_open(e, ui, &["Color Mixer"]);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        output
+            .platform_output
+            .accesskit_update
+            .expect("accesskit is on")
+    };
+    frame(&mut e);
+    let tree = frame(&mut e);
+    let y = |label: &str| {
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .map(|(_, n)| centre(n).y)
+            .unwrap_or_else(|| panic!("no {label}"))
+    };
+    let order = [
+        "Range",
+        "Ranges",
+        "Visualize Range",
+        "Hue Shift",
+        "Sat Shift",
+        "Lum Shift",
+        "Variance",
+    ];
+    for pair in order.windows(2) {
+        assert!(y(pair[0]) < y(pair[1]), "{} above {}", pair[0], pair[1]);
+    }
+    // Ranges opens on a click anywhere on its row, its caption included.
+    let ranges = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Ranges"))
+        .map(|(_, n)| n.bounds().expect("Ranges has bounds"))
+        .unwrap();
+    assert!(!e.view.point_color.ranges);
+    let at = Pos2::new(ranges.x0 as f32 + 10., y("Ranges"));
+    for events in press_and_release(at) {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 2000.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let _side = crate::app::ui::widgets::SectionSide::enter(
+                    ui,
+                    crate::app::ui::widgets::SectionGroup::DevelopRight,
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    controls_with_open(&mut e, ui, &["Color Mixer"]);
+                });
+            },
+        );
+        output.textures_delta.clear();
+    }
+    assert!(e.view.point_color.ranges);
+}
+
+/// Upright's six modes are one track of two rows under its caption, Update at
+/// the caption's end: Off, Auto and Guided over Level, Vertical and Full, in
+/// columns, above Constrain Crop. A click on any of them sets the mode.
+#[test]
+fn upright_shows_its_modes_as_one_track_of_two_rows() {
+    use crate::model::transform::UprightMode;
+    use egui::accesskit::Role;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    crate::app::ui::icons::install(&ctx);
+    let mut e = Editor::with_context(&ctx, None, Default::default(), None);
+    e.core.document.opened_at("/photos/Portrait.ARW".into());
+    e.core.document.metadata = Some(Metadata {
+        make: "Sony".into(),
+        model: "ILCE-7M3".into(),
+        width: 6000,
+        height: 4000,
+        ..Default::default()
+    });
+    e.refresh_photo_defaults();
+    let frame = |e: &mut Editor, events: Vec<egui::Event>| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 2000.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let _side = crate::app::ui::widgets::SectionSide::enter(
+                    ui,
+                    crate::app::ui::widgets::SectionGroup::DevelopRight,
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    controls_with_open(e, ui, &["Transform"]);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        output
+            .platform_output
+            .accesskit_update
+            .expect("accesskit is on")
+    };
+    frame(&mut e, vec![]);
+    let tree = frame(&mut e, vec![]);
+    let find = |label: &str, role: Option<Role>| {
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label) && role.is_none_or(|r| n.role() == r))
+            .map(|(_, n)| n.clone())
+            .unwrap_or_else(|| panic!("no {label}"))
+    };
+    let modes = ["Off", "Auto", "Guided", "Level", "Vertical", "Full"]
+        .map(|label| centre(&find(label, Some(Role::RadioButton))));
+    let (top, bottom) = modes.split_at(3);
+    for (above, below) in top.iter().zip(bottom) {
+        assert!((above.x - below.x).abs() < 0.5, "{above:?} {below:?}");
+        assert!(above.y < below.y, "{above:?} {below:?}");
+    }
+    for row in [top, bottom] {
+        assert!(
+            row.windows(2)
+                .all(|p| (p[0].y - p[1].y).abs() < 0.5 && p[0].x < p[1].x)
+        );
+    }
+    let update = centre(&find("Update", None));
+    assert!(update.y < top[0].y && update.x > top[2].x - 40.);
+    assert!(bottom[0].y < centre(&find("Constrain Crop", None)).y);
+    assert_eq!(
+        find("Off", Some(Role::RadioButton)).toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    let [down, up] = press_and_release(modes[3]);
+    frame(&mut e, down);
+    frame(&mut e, up);
+    assert_eq!(
+        e.core.document.edit.recipe().upright.mode,
+        UprightMode::Level
+    );
+}
+
+/// The Tone Curve's target picker in each state: the parametric curve, the
+/// RGB point curve with and without a point selected, a channel curve with
+/// Refine Saturation disabled, and a narrow panel. The parametric and Red
+/// curves are edited, so the picker marks them.
+#[test]
+fn shots_of_the_tone_curve_targets() {
+    use crate::app::ui::shots;
+    fn recipe() -> crate::model::recipe::Recipe {
+        let mut r = crate::model::recipe::Recipe::default();
+        r.effects.parametric = [0.2, 0.1, -0.1, -0.25];
+        r.effects.channels[0].points = vec![[0., 0.], [0.3, 0.24], [0.7, 0.78], [1., 1.]];
+        r
+    }
+    // A photo's histogram: a broad hump with a second, smaller one in the
+    // highlights.
+    fn histogram() -> [[u32; 256]; 3] {
+        let bin = |i: usize, shift: f32| {
+            let x = i as f32 / 255. + shift;
+            let hump = |c: f32, w: f32| (-((x - c) / w).powi(2)).exp();
+            (4000. * hump(0.35, 0.18) + 2500. * hump(0.72, 0.08) + 200.) as u32
+        };
+        [0., 0.03, -0.04].map(|shift| std::array::from_fn(|i| bin(i, shift)))
+    }
+    let draw = |width: f32| {
+        // One recipe for every frame, so a click's edit lasts.
+        let mut r = recipe();
+        move |e: &mut Editor, ctx: &egui::Context| {
+            shots::panel(ctx, width, |ui| {
+                super::panels::tone_curve::show(
+                    ui,
+                    &mut Default::default(),
+                    &mut r,
+                    &mut e.view,
+                    || super::panels::tone_curve::CurveBackdrop {
+                        histogram: histogram(),
+                        hover_rgb: None,
+                    },
+                    None,
+                    &[],
+                );
+            });
+        }
+    };
+    let size = Vec2::new(300., 565.);
+    shots::shot(
+        "tone-curve-parametric",
+        size,
+        |e, _| e.view.parametric_curve = true,
+        draw(284.),
+    );
+    shots::shot(
+        "tone-curve-point-rgb",
+        size,
+        |e, _| e.view.parametric_curve = false,
+        draw(284.),
+    );
+    shots::shot_clicking(
+        "tone-curve-point-selected",
+        size,
+        &["Point curve"],
+        None,
+        |e, _| e.view.parametric_curve = false,
+        draw(284.),
+    );
+    shots::shot(
+        "tone-curve-point-red",
+        size,
+        |e, _| {
+            e.view.parametric_curve = false;
+            e.view.selected_curve = 1;
+        },
+        draw(284.),
+    );
+    shots::shot(
+        "tone-curve-narrow",
+        Vec2::new(220., 485.),
+        |e, _| e.view.parametric_curve = false,
+        draw(204.),
+    );
+}
+
+/// The Tone Curve's one picker leads to every curve: the parametric curve, then
+/// each channel's point curve, with no separate Parametric/Point switch.
+#[test]
+fn the_tone_curve_picker_switches_between_parametric_and_each_channel() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    ctx.all_styles_mut(|s| s.animation_time = 0.);
+    let mut view = crate::app::develop::state::ViewState {
+        parametric_curve: true,
+        ..Default::default()
+    };
+    let mut recipe = crate::model::recipe::Recipe::default();
+    let mut frame = |view: &mut crate::app::develop::state::ViewState, events: Vec<egui::Event>| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300., 1200.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                super::panels::tone_curve::show(
+                    ui,
+                    &mut Default::default(),
+                    &mut recipe,
+                    view,
+                    || super::panels::tone_curve::CurveBackdrop {
+                        histogram: [[0; 256]; 3],
+                        hover_rgb: None,
+                    },
+                    None,
+                    &[],
+                );
+            },
+        );
+        output.textures_delta.clear();
+        output.platform_output.accesskit_update.expect("on")
+    };
+    let pick = |view: &mut crate::app::develop::state::ViewState,
+                frame: &mut dyn FnMut(
+        &mut crate::app::develop::state::ViewState,
+        Vec<egui::Event>,
+    ) -> egui::accesskit::TreeUpdate,
+                name: &str| {
+        let tree = frame(view, vec![]);
+        let target = tree
+            .nodes
+            .iter()
+            .map(|(_, n)| n)
+            .find(|n| n.role() == egui::accesskit::Role::RadioButton && n.label() == Some(name))
+            .unwrap_or_else(|| panic!("no {name} target"))
+            .clone();
+        for events in press_and_release(centre(&target)) {
+            frame(view, events);
+        }
+        frame(view, vec![])
+    };
+    let tree = pick(&mut view, &mut frame, "Red");
+    assert!(!view.parametric_curve);
+    assert_eq!(view.selected_curve, 1);
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("Point curve")),
+        "the Red point curve shows"
+    );
+    pick(&mut view, &mut frame, "Parametric");
+    assert!(view.parametric_curve);
+    pick(&mut view, &mut frame, "RGB");
+    assert!(!view.parametric_curve);
+    assert_eq!(view.selected_curve, 0);
+}
+
+/// Color Grading's views are centred over the wheels they choose between; and
+/// Defringe's color selector, the lens Profile menu and AI Denoise's credit
+/// end where White Balance's selector ends, at the end of the slider values.
+#[test]
+fn grading_views_centre_and_caption_tools_end_on_the_column() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut e = Editor::with_context(&ctx, None, Default::default(), None);
+    e.core.document.opened_at("/photos/Portrait.ARW".into());
+    e.core.document.metadata = Some(Metadata {
+        make: "Sony".into(),
+        model: "ILCE-7M3".into(),
+        lens_model: "FE 55mm F1.8 ZA".into(),
+        iso: 100.,
+        width: 6000,
+        height: 4000,
+        ..Default::default()
+    });
+    e.refresh_photo_defaults();
+    let frame = |e: &mut Editor, open: &[&str]| {
+        let mut tree = None;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 3000.))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _side = crate::app::ui::widgets::SectionSide::enter(
+                        ui,
+                        crate::app::ui::widgets::SectionGroup::DevelopRight,
+                    );
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        controls_with_open(e, ui, open);
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            tree = output.platform_output.accesskit_update;
+        }
+        tree.expect("accesskit is on")
+    };
+    let bounds = |tree: &egui::accesskit::TreeUpdate, label: &str| {
+        let b = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("{label}"));
+        Rect::from_min_max(
+            Pos2::new(b.x0 as f32, b.y0 as f32),
+            Pos2::new(b.x1 as f32, b.y1 as f32),
+        )
+    };
+    // The wheels are centred on the column, as the Color Mixer's full-width
+    // Mixer | Point Color switch is, and so is the track.
+    let color = frame(&mut e, &["Color Mixer", "Color Grading"]);
+    let (three_way, global) = (bounds(&color, "3-Way"), bounds(&color, "Global"));
+    let column = (bounds(&color, "Mixer").left() + bounds(&color, "Point Color").right()) / 2.;
+    assert!(
+        ((three_way.left() + global.right()) / 2. - column).abs() < 0.5,
+        "{three_way:?} {global:?} {column}"
+    );
+    let light = frame(&mut e, &["Basic"]);
+    let optics = frame(&mut e, &["Lens Corrections"]);
+    let detail = frame(&mut e, &["Detail"]);
+    let ends = [
+        bounds(&light, "White balance selector").center().x,
+        bounds(&optics, "Fringe color selector").center().x,
+        bounds(&optics, "Import Adobe lens profiles").center().x,
+        bounds(&detail, "ⓘ").center().x,
+    ];
+    assert!(ends.iter().all(|x| (x - ends[0]).abs() < 0.5), "{ends:?}");
+}
+
+/// Point Color's swatches sit on a track centred on the column, as the Color
+/// Mixer's colors do, with the dropper just before the track, at the default
+/// and narrowest panel widths.
+#[test]
+fn point_color_swatches_centre_on_the_column_with_the_dropper_before_them() {
+    use crate::app::develop::state::MixerTab;
+    use crate::app::shell::workspace::{ADJUSTMENTS_DEFAULT, ADJUSTMENTS_MIN};
+    use crate::app::ui::design::space;
+    use crate::app::ui::widgets::{TRACK_INSET, TRACK_TARGET, target_track_width};
+    use crate::model::point_color::{MAX_SWATCHES, PointColor};
+    for panel in [ADJUSTMENTS_DEFAULT, ADJUSTMENTS_MIN] {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut e = Editor::with_context(&ctx, None, Default::default(), None);
+        e.view.mixer_tab = MixerTab::PointColor;
+        let points = e.core.document.edit.setup_mut();
+        points
+            .point_colors
+            .push(PointColor::sampled([0.35, 0.45, 0.55]));
+        let mut tree = None;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(panel, 2000.))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _side = crate::app::ui::widgets::SectionSide::enter(
+                        ui,
+                        crate::app::ui::widgets::SectionGroup::DevelopRight,
+                    );
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        controls_with_open(&mut e, ui, &["Color Mixer"]);
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            tree = output.platform_output.accesskit_update;
+        }
+        let tree = tree.expect("accesskit is on");
+        let bounds = |label: &str| {
+            let b = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some(label))
+                .and_then(|(_, n)| n.bounds())
+                .unwrap_or_else(|| panic!("no {label:?} at {panel} pt"));
+            Rect::from_min_max(
+                Pos2::new(b.x0 as f32, b.y0 as f32),
+                Pos2::new(b.x1 as f32, b.y1 as f32),
+            )
+        };
+        // The Mixer | Point Color switch spans the column, its segments inset
+        // in its track.
+        let (column_left, column_right) = (
+            bounds("Mixer").left() - space::XXS,
+            bounds("Point Color").right() + space::XXS,
+        );
+        let full = target_track_width(MAX_SWATCHES);
+        let first = bounds("Swatch 1");
+        // A swatch's rect is its cell, which starts the track's inset in.
+        let track_left = first.left() - TRACK_INSET;
+        if column_right - column_left >= full + 2. * (22. + space::S) {
+            let expected = (column_left + column_right) / 2. - full / 2.;
+            assert!(
+                (track_left - expected).abs() < 0.5,
+                "the track starts at {track_left:.1}, not centred at {expected:.1}, \
+                 in a {panel} pt panel"
+            );
+            assert!((first.width() - TRACK_TARGET.x).abs() < 0.5, "{first:?}");
+        }
+        let dropper = bounds("Point Color dropper");
+        assert!(
+            (dropper.right() + space::S - track_left).abs() < 0.5,
+            "the dropper ends at {:.1}, not {:.1} before the track at {track_left:.1}, \
+             in a {panel} pt panel",
+            dropper.right(),
+            space::S
+        );
+        assert!(
+            dropper.left() >= column_left - 0.5,
+            "the dropper starts at {:.1}, before the column at {column_left:.1}, \
+             in a {panel} pt panel",
+            dropper.left()
+        );
+        let last = first.right() + (MAX_SWATCHES - 1) as f32 * first.width();
+        assert!(
+            last + TRACK_INSET <= column_right + 0.5,
+            "the track ends at {:.1}, past the column at {column_right:.1}, in a {panel} pt panel",
+            last + TRACK_INSET
+        );
+        assert!(
+            (dropper.center().y - first.center().y).abs() < 0.5,
+            "the dropper's middle {:.1} is off the swatches' {:.1}",
+            dropper.center().y,
+            first.center().y
+        );
+    }
+}
+
+/// Color Grading's views with Shadows and Global edited, in the 3-Way view and
+/// with Global's wheel open, at the default and narrowest panel widths, for
+/// judging the track against the Tone Curve's ([`crate::app::ui::shots`]).
+#[test]
+fn shots_of_the_color_grading_views() {
+    use crate::app::develop::panels::color_grading::GradingView;
+    use crate::app::shell::workspace::{ADJUSTMENTS_DEFAULT, ADJUSTMENTS_MIN};
+    use crate::edit_session::color_grading::Region;
+    for (width_name, width) in [
+        ("default", ADJUSTMENTS_DEFAULT),
+        ("narrow", ADJUSTMENTS_MIN),
+    ] {
+        for (state, view) in [
+            ("three-way", GradingView::ThreeWay),
+            ("global", GradingView::Single(Region::Global)),
+        ] {
+            crate::app::ui::shots::shot(
+                &format!("color-grading-{width_name}-{state}"),
+                Vec2::new(width + 20., 160.),
+                |e, _| {
+                    let r = e.core.document.edit.setup_mut();
+                    r.grading[0] = [0.6, 0.3, 0.];
+                    r.effects.global_grade = [0.1, 0.2, 0.];
+                    e.view.grading = view;
+                },
+                |e, ctx| {
+                    crate::app::ui::shots::panel(ctx, width, |ui| {
+                        let _side = crate::app::ui::widgets::SectionSide::enter(
+                            ui,
+                            crate::app::ui::widgets::SectionGroup::DevelopRight,
+                        );
+                        controls_with_open(e, ui, &["Color Grading"]);
+                    });
+                },
             );
         }
     }
